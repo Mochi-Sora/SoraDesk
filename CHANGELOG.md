@@ -4,12 +4,22 @@ All notable changes to SoraDesk are documented here.
 
 ## [Unreleased]
 
+## [0.2.5] - 2026-12-03
+
 ### Added
 
 - Settings now shows **Update remote SoraAgent** for SSH and direct-IP profiles. It sends
   the additive `framework.update` request; the remote bridge updates SoraAgent and restarts,
-  and SoraDesk reconnects automatically. Requires a bridge that advertises
-  `framework_update` (0.2.5+).
+  and SoraDesk reconnects automatically.
+
+### Fixed
+
+- The release completeness check finds draft releases, and the release workflow uses the
+  current `tauri-action` updater-manifest input.
+
+### Changed
+
+- App, protocol, Tauri, Cargo, and bridge versions are 0.2.5.
 
 ## [0.2.4] - 2026-12-03
 

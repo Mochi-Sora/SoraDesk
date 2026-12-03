@@ -294,7 +294,7 @@ async def _client_session(url: str) -> None:
             "additive features",
             hello.get("features") == ["specialists", "framework_update"],
         )
-        check("bridge version", hello.get("bridge_version") == "0.2.4")
+        check("bridge version", hello.get("bridge_version") == "0.2.5")
         check("limits advertise upload", hello["limits"]["max_upload_bytes"] == 25 * 1024 * 1024)
         check("limits advertise fetch", hello["limits"]["max_fetch_bytes"] == 25 * 1024 * 1024)
         check("device token returned", isinstance(hello.get("device_token"), str))

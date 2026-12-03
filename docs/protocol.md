@@ -517,7 +517,7 @@ WebSocket close codes: **4400** protocol error · **4401** unauthorized/revoked 
 - **Bridge 0.2.1 (2026-11-16):** adds `specialists.list` / `set_status` / `delete` / `promote`,
   advertises `features: ["specialists"]`, and reports `bridge_version`. Older bridges return an
   `unknown request type` error for these frames; clients must use the feature flag.
-- **Bridge 0.2.5 (unreleased):** adds `framework.update` and advertises
+- **Bridge 0.2.5 (2026-12-03):** adds `framework.update` and advertises
   `features: ["specialists", "framework_update"]`. The request updates SoraAgent in the
   bridge's environment and restarts the bridge. No existing frame changed meaning; `"v"`
   stays `1`.

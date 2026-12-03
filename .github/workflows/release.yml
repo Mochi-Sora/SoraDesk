@@ -123,6 +123,7 @@ jobs:
 
             - Chat, sessions, specialists, calendar, memories, and settings
             - **Update SoraAgent** from Settings → Local desktop bridge: runs `sora update`, then restarts the bridge so the new framework loads
+            - **Update remote SoraAgent** for SSH and direct-IP profiles: the bridge updates SoraAgent and restarts, and SoraDesk reconnects automatically
             - Specialists management for SoraAgent delegation agents (requires SoraAgent 0.3.0+)
             - **Upgrade note:** reinstall and restart the `sora-desktop` bridge (0.2.1+) so the Specialists API is available
             - Local, supervised SSH-tunnel, and opt-in direct-IP connections
