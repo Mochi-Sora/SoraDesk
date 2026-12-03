@@ -176,8 +176,10 @@ jobs:
     name: Verify release completeness
     needs: publish
     runs-on: ubuntu-latest
+    # Draft releases are hidden from the GitHub API unless the token has write
+    # access; the check runs before the draft is published.
     permissions:
-      contents: read
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

@@ -4,6 +4,11 @@ All notable changes to SoraDesk are documented here.
 
 ## [Unreleased]
 
+### Fixed
+
+- The release finalize job now runs with `contents: write`, so GitHub exposes draft
+  releases to the completeness check.
+
 ## [0.2.5] - 2026-12-03
 
 ### Added
