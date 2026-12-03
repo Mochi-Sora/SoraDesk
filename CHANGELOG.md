@@ -4,8 +4,16 @@ All notable changes to SoraDesk are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- SSH profiles now offer **Update over SSH** for hosts whose bridge predates
+  `framework_update`. SoraDesk runs a fixed update-and-restart script with the profile's SSH
+  key, so remote framework updates work before the bridge itself is upgraded.
+
 ### Fixed
 
+- `sora-desktop update` now refreshes an editable `sora-desktop` checkout (pull + reinstall)
+  before restarting, so the bridge stays current after the first 0.2.5 upgrade.
 - The release finalize job now runs with `contents: write`, so GitHub exposes draft
   releases to the completeness check.
 

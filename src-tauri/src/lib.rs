@@ -24,6 +24,7 @@ pub fn run() {
             ws::connection_status,
             transport::local_gateway_status,
             transport::gateway_cli,
+            transport::remote_framework_update,
         ])
         .setup(|app| {
             // Auto-connect the active profile when the user opted in.

@@ -41,3 +41,8 @@ export async function gatewayCli(action: string): Promise<CliOutput> {
   if (!isTauri) throw new Error("the sora-desktop CLI is only available in the desktop app");
   return invoke<CliOutput>("gateway_cli", { action });
 }
+
+export async function remoteFrameworkUpdateOverSsh(profileId: string): Promise<CliOutput> {
+  if (!isTauri) throw new Error("SSH updates are only available in the desktop app");
+  return invoke<CliOutput>("remote_framework_update", { profileId });
+}
