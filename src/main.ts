@@ -253,6 +253,18 @@ const actions: Actions = {
       toast(`specialists: ${errorText(error)}`, "error");
     }
   },
+  async updateRemoteFramework() {
+    const state = store.get();
+    if (state.status.state !== "connected" || !state.paired) {
+      throw new Error("connect to this profile before updating its framework");
+    }
+    if (!state.features.includes("framework_update")) {
+      throw new Error(
+        "this bridge does not advertise framework updates; update the sora-desktop bridge on that host first",
+      );
+    }
+    return client.request<{ started: boolean; restart: boolean }>("framework.update");
+  },
   async approve(approvalId) {
     try {
       await client.request("approve", { approval_id: approvalId });

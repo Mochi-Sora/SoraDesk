@@ -10,6 +10,8 @@ import json
 import logging
 import os
 import signal
+import subprocess
+import sys
 import time
 import uuid
 from collections.abc import Callable
@@ -180,6 +182,7 @@ class Bridge:
         self._clients: set[Client] = set()
         self._subscribers: set[Client] = set()
         self._active_turns: dict[str, str] = {}
+        self._update_started = False
         self._server: Any = None
         self._watch_task: asyncio.Task[None] | None = None
         self._stop = asyncio.Event()
@@ -585,9 +588,49 @@ class Bridge:
                 self.executor, functools.partial(self.runtime.calendar_list, limit)
             )
             return RequestOutcome(result)
+        if frame.type == "framework.update":
+            return self._framework_update()
         if frame.type in {"approve", "deny"}:
             return self._resolve_approval(frame.type == "approve", params)
         raise BridgeError(ERROR_UNSUPPORTED, f"unknown request type: {frame.type}")
+
+    def _framework_update(self) -> RequestOutcome:
+        """Start `sora-desktop update` and let it restart this bridge.
+
+        The updater runs in a new session and waits briefly, so this response
+        reaches the client before the bridge is stopped.  Paired devices may
+        request it; the update runs in the bridge's own Python environment and
+        its output goes to the bridge log.
+        """
+        if self._update_started:
+            raise BridgeError(ERROR_BUSY, "a framework update is already starting")
+        LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
+        handle = LOG_PATH.open("ab", buffering=0)
+        try:
+            subprocess.Popen(
+                [
+                    sys.executable,
+                    "-m",
+                    "sora_desktop",
+                    "update",
+                    "--delay",
+                    "1.0",
+                ],
+                stdin=subprocess.DEVNULL,
+                stdout=handle,
+                stderr=handle,
+                start_new_session=True,
+                close_fds=True,
+            )
+        except OSError as exc:
+            raise BridgeError(
+                ERROR_INTERNAL, f"could not start the framework update: {exc}"
+            ) from exc
+        finally:
+            handle.close()
+        self._update_started = True
+        log.info("framework update requested; restarting the bridge shortly")
+        return RequestOutcome({"started": True, "restart": True})
 
     def _chat_send(self, client: Client, params: dict[str, Any]) -> RequestOutcome:
         raw_session = params.get("session_id")

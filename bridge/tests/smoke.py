@@ -290,7 +290,10 @@ async def _client_session(url: str) -> None:
         )
         check("loopback is paired", hello["paired"] is True)
         check("protocol v1", hello["protocol"] == 1)
-        check("specialists feature", hello.get("features") == ["specialists"])
+        check(
+            "additive features",
+            hello.get("features") == ["specialists", "framework_update"],
+        )
         check("bridge version", hello.get("bridge_version") == "0.2.4")
         check("limits advertise upload", hello["limits"]["max_upload_bytes"] == 25 * 1024 * 1024)
         check("limits advertise fetch", hello["limits"]["max_fetch_bytes"] == 25 * 1024 * 1024)

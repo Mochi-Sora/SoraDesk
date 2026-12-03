@@ -77,9 +77,9 @@ sequenceDiagram
   is the client's feature detection. The object is sent on both the paired and the
   `paired: false` branch, so a client knows its budget before it is approved.
 - `hello.result.features` is an optional array of additive request frames the bridge
-  understands. The SoraDesk bridge advertises `["specialists"]`; older bridges advertise `[]`.
-  Treat an absent/empty list as "none of them" and hide/disable those views rather than sending
-  the request.
+  understands. The SoraDesk bridge advertises `["specialists", "framework_update"]`;
+  older bridges advertise `[]` or `["specialists"]`. Treat an absent/empty list as "none of
+  them" and hide/disable those views rather than sending the request.
 - `hello.result.bridge_version` is the bridge package version (for example `"0.2.1"`). It is
   additive and distinguishes an old bridge from a SoraAgent/runtime problem.
 - **Protocol mismatch**: if the first frame's `v` is unsupported, the server responds
@@ -108,6 +108,7 @@ ISO-8601 strings, and `memory.stats` carries the bytes/counts from `memory.docto
 | `specialists.set_status` | `id: string`, `status: "active" \| "paused"` | `SpecialistSummary` |
 | `specialists.delete` | `id: string` | `{deleted: string}` |
 | `specialists.promote` | `id: string` | `SpecialistSummary` (provisional flag cleared) |
+| `framework.update` | — | `{started: true, restart: true}` (§3.4b) |
 | `approve` | `approval_id` | `{approval_id, approved: true}` |
 | `deny` | `approval_id`, `reason?: string` | `{approval_id, approved: false}` |
 | `events.subscribe` | — | `{subscribed: true}` (local observer extension, §3.5) |
@@ -321,6 +322,22 @@ or is opt-in through the main agent; the bridge does not create agents.
 manifest but keeps the workspace unless the CLI is used with `--workspace`.
 `promote` clears the provisional marker on an auto-created specialist.
 
+### 3.4b `framework.update`
+
+A paired client may ask the bridge to update SoraAgent and restart itself. The bridge
+starts `sora-desktop update` in a detached process, which runs `sora update` in the same
+Python environment as the bridge and then restarts the bridge. The response is
+`{started: true, restart: true}`; the socket closes shortly afterwards and the client is
+expected to reconnect.
+
+- The bridge advertises the `framework_update` feature. An older bridge returns
+  `unsupported` for the request.
+- Any paired device may request the update. The command is fixed; clients cannot supply a
+  version, repository, or shell command.
+- The bridge writes the updater output to its log and leaves itself running if the update
+  command fails, so the caller can read the failure and retry.
+- A second request while the updater is starting returns `busy`.
+
 ### 3.5 Local event observation (`events.subscribe`)
 
 SoraAvatar uses a read-only extension to mirror agent activity without owning a chat
@@ -380,8 +397,8 @@ Streaming contract:
    id and keep rendering into it. A replacement is not a new message — no additional
    `message_id` is minted for the discarded text.
 7. Text typed while a turn runs is queued by the client and sent as the next `chat.send`
-   after `turn.end`. SoraAgent has no mid-turn steering. The bridge's only advertised additive
-  feature is `specialists`.
+   after `turn.end`. SoraAgent has no mid-turn steering. The bridge's advertised additive
+   features are `specialists` and `framework_update`.
 
 ## 5. `memory.stats` result
 
@@ -500,6 +517,10 @@ WebSocket close codes: **4400** protocol error · **4401** unauthorized/revoked 
 - **Bridge 0.2.1 (2026-11-16):** adds `specialists.list` / `set_status` / `delete` / `promote`,
   advertises `features: ["specialists"]`, and reports `bridge_version`. Older bridges return an
   `unknown request type` error for these frames; clients must use the feature flag.
+- **Bridge 0.2.5 (unreleased):** adds `framework.update` and advertises
+  `features: ["specialists", "framework_update"]`. The request updates SoraAgent in the
+  bridge's environment and restarts the bridge. No existing frame changed meaning; `"v"`
+  stays `1`.
 - **v1.5 (additive, 2026-11-10):** `events.subscribe` / `events.unsubscribe`, a loopback-only
   read-only observer channel for SoraAvatar. Existing requests and events are unchanged;
   `"v"` stays `1`.
@@ -517,9 +538,9 @@ WebSocket close codes: **4400** protocol error · **4401** unauthorized/revoked 
   bundled mock gateway ([`dev/mock-gateway.mjs`](../dev/mock-gateway.mjs)) is the reference
   server used by the Node smoke suite.
 - **Server:** [`bridge/sora_desktop/`](../bridge/sora_desktop/) implements v1 through v1.5 —
-  including `hello.result.features`, `events.subscribe` / `events.unsubscribe`, and the
-  additive `specialists.*` family — plus read-only `calendar.list` and the SoraAgent
-  `memory.stats` shape. It runs SoraAgent's
+  including `hello.result.features`, `events.subscribe` / `events.unsubscribe`, the
+  additive `specialists.*` family, and `framework.update` — plus read-only `calendar.list`
+  and the SoraAgent `memory.stats` shape. It runs SoraAgent's
   own `ChatHandler`, so approvals, history, and tools come from the same runtime the CLI
   uses. The bridge emits `delta` frames when streaming is enabled and one complete
   `message` per segment otherwise; `chat.inject` is intentionally unsupported.

@@ -26,7 +26,11 @@ cd ../SoraDesk/bridge
 ../SoraAgent/.venv/bin/pip install -e .
 ```
 
-That provides the `sora-desktop` console script. When updating an existing
+That provides the `sora-desktop` console script. The bridge advertises the additive
+`framework_update` feature so SoraDesk can request a remote framework update with
+`framework.update`.
+
+When updating an existing
 checkout, reinstall the bridge and restart it so the running process picks up
 new protocol request families:
 

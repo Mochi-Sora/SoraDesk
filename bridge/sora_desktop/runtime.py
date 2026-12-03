@@ -422,7 +422,7 @@ class DesktopRuntime:
     def features(self) -> list[str]:
         # Additive request families this bridge understands.  SoraAgent has no
         # mid-turn steering; clients queue while busy.
-        return ["specialists"]
+        return ["specialists", "framework_update"]
 
     def limits(self) -> dict[str, int]:
         return {
