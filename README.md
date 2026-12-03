@@ -153,6 +153,15 @@ SoraAgent**. It sends the bridge's additive `framework.update` request, which ru
 update-and-restart flow on the remote host; SoraDesk reconnects automatically when the bridge
 returns. The remote bridge must advertise `framework_update` (bridge 0.2.5+).
 
+If an SSH host still runs an older bridge, Settings offers **Update over SSH**. It opens a
+one-shot SSH session with the profile's key and runs a fixed script: `sora-desktop update`
+when available, otherwise `sora update` then `sora-desktop restart`. Direct-IP profiles have
+no shell path, so their bridge must be upgraded on the host once.
+
+`Update SoraAgent` also refreshes an editable `sora-desktop` checkout: it pulls the
+repository and reinstalls the bridge before restarting. Non-editable installs are skipped
+with a note in the output/log.
+
 Loopback connections are trusted by default, so no pairing prompt appears for local use or an
 SSH tunnel. To require pairing on loopback, set `trust_localhost: false` in
 `~/.sora_agent/desktop/config.json`; non-loopback (direct IP) connections always require a

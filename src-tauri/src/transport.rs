@@ -1,9 +1,11 @@
 use std::path::PathBuf;
+use std::process::Stdio;
 use std::time::Duration;
 
 use serde::Serialize;
+use tauri::AppHandle;
 
-use crate::config::{Mode, Profile};
+use crate::config::{self, Mode, Profile};
 use crate::tunnel::{SshSpec, TunnelHandle};
 
 /// The result of resolving a profile: "a reachable ws:// URL".
@@ -232,4 +234,85 @@ fn find_sora_desktop_binary() -> Option<PathBuf> {
         }
     }
     None
+}
+
+/// Fixed remote script: update SoraAgent, refresh an editable bridge checkout
+/// when `sora-desktop update` exists, then restart the bridge.
+const REMOTE_UPDATE_SCRIPT: &str = r#"
+BIN=""
+for dir in "$HOME/.local/share/sora-agent/venv/bin" "$HOME/.sora_agent/venv/bin" "$HOME/SoraAgent/.venv/bin" "$HOME/.local/bin" "/usr/local/bin" "/usr/bin"; do
+  if [ -x "$dir/sora-desktop" ]; then BIN="$dir"; break; fi
+done
+if [ -z "$BIN" ]; then
+  if command -v sora-desktop >/dev/null 2>&1; then
+    BIN=$(dirname "$(command -v sora-desktop)")
+  fi
+fi
+if [ -z "$BIN" ]; then
+  echo "sora-desktop not found on the remote host" >&2
+  exit 127
+fi
+if "$BIN/sora-desktop" update --help >/dev/null 2>&1; then
+  exec "$BIN/sora-desktop" update
+fi
+if [ -x "$BIN/sora" ]; then
+  "$BIN/sora" update || exit $?
+else
+  sora update || exit $?
+fi
+exec "$BIN/sora-desktop" restart
+"#;
+
+fn ssh_command(spec: &SshSpec) -> tokio::process::Command {
+    let mut command = tokio::process::Command::new("ssh");
+    command.arg("-T");
+    command.args(["-o", "BatchMode=yes"]);
+    command.args(["-o", "ServerAliveInterval=15"]);
+    command.args(["-o", "ServerAliveCountMax=3"]);
+    command.args(["-o", "StrictHostKeyChecking=accept-new"]);
+    if let Some(port) = spec.port {
+        command.arg("-p");
+        command.arg(port.to_string());
+    }
+    if let Some(key) = &spec.key {
+        command.arg("-i").arg(key);
+        command.args(["-o", "IdentitiesOnly=yes"]);
+    }
+    command
+}
+
+/// Run the fixed update script on an SSH profile's host, then let the
+/// bridge restart. No user-supplied shell text is involved.
+#[tauri::command]
+pub async fn remote_framework_update(
+    app: AppHandle,
+    profile_id: String,
+) -> Result<CliOutput, String> {
+    let profile = config::find(&app, &profile_id)
+        .ok_or_else(|| format!("unknown profile: {profile_id}"))?;
+    if profile.mode != Mode::Ssh {
+        return Err("SSH framework updates require an SSH profile".to_string());
+    }
+    let spec = SshSpec::from_profile(&profile)?;
+    let mut command = ssh_command(&spec);
+    command.arg(&spec.host);
+    command.arg(REMOTE_UPDATE_SCRIPT);
+    command.stdin(Stdio::null());
+    command.kill_on_drop(true);
+    let output = tokio::time::timeout(Duration::from_secs(1200), command.output())
+        .await
+        .map_err(|_| "the remote update timed out after 20 minutes".to_string())?
+        .map_err(|err| format!("failed to run ssh: {err}"))?;
+    let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if !stderr.trim().is_empty() {
+        if !text.is_empty() {
+            text.push('\n');
+        }
+        text.push_str(&stderr);
+    }
+    Ok(CliOutput {
+        ok: output.status.success(),
+        output: text,
+    })
 }

@@ -28,7 +28,8 @@ cd ../SoraDesk/bridge
 
 That provides the `sora-desktop` console script. The bridge advertises the additive
 `framework_update` feature so SoraDesk can request a remote framework update with
-`framework.update`.
+`framework.update`. `sora-desktop update` updates SoraAgent and, when the bridge was
+installed editable, pulls the checkout and reinstalls the bridge before restarting.
 
 When updating an existing
 checkout, reinstall the bridge and restart it so the running process picks up

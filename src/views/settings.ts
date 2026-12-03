@@ -381,11 +381,13 @@ export const settingsView: ViewModule = {
 
     let frameworkBusy = false;
     let frameworkMessage = "";
+    let frameworkOutput = "";
 
     const runRemoteFrameworkUpdate = async (): Promise<void> => {
       if (frameworkBusy) return;
       frameworkBusy = true;
       frameworkMessage = "Starting the SoraAgent update on the remote host…";
+      frameworkOutput = "";
       render();
       try {
         await ctx.actions.updateRemoteFramework();
@@ -393,6 +395,26 @@ export const settingsView: ViewModule = {
           "Update started. The remote bridge is restarting; SoraDesk will reconnect automatically.";
       } catch (error) {
         frameworkMessage = `Remote update failed: ${errorText(error)}`;
+      } finally {
+        frameworkBusy = false;
+        render();
+      }
+    };
+
+    const runSshFrameworkUpdate = async (): Promise<void> => {
+      if (frameworkBusy) return;
+      frameworkBusy = true;
+      frameworkMessage = "Updating SoraAgent over SSH…";
+      frameworkOutput = "";
+      render();
+      try {
+        const result = await ctx.actions.updateRemoteFrameworkOverSsh();
+        frameworkOutput = truncate(result.output || "(no output)", 4000);
+        frameworkMessage = result.ok
+          ? "SSH update finished. The bridge restarted; SoraDesk will reconnect."
+          : "SSH update failed; the bridge was left running.";
+      } catch (error) {
+        frameworkMessage = `SSH update failed: ${errorText(error)}`;
       } finally {
         frameworkBusy = false;
         render();
@@ -417,25 +439,38 @@ export const settingsView: ViewModule = {
       );
 
       const panel = el("div", "panel");
+      const isSsh = profile.mode === "ssh";
       let note = "Connect to this profile before updating its framework.";
+      if (!connected && isSsh) {
+        note = "Connect through the bridge, or update SoraAgent over SSH below.";
+      }
       if (connected && !supported) {
-        note =
-          "This bridge does not support remote framework updates. Update the sora-desktop bridge on that host first.";
+        note = isSsh
+          ? "This bridge predates remote framework updates. Use Update over SSH, or upgrade the sora-desktop bridge on the host."
+          : "This bridge predates remote framework updates. Upgrade the sora-desktop bridge on that host first.";
       } else if (connected) {
         note = "Update output is written to the bridge log on the remote host.";
       }
       panel.append(el("p", "subtle", frameworkMessage || note));
+      if (frameworkOutput) {
+        panel.append(el("pre", "pre", frameworkOutput));
+      }
 
       const row = el("div", "btn-row");
-      const updateBtn = button(
-        frameworkBusy ? "Updating remote SoraAgent…" : "Update remote SoraAgent",
-        "btn primary",
-      );
+      const updateBtn = button("Update remote SoraAgent", "btn primary");
       updateBtn.disabled = frameworkBusy || !connected || !supported;
       updateBtn.onclick = () => {
         void runRemoteFrameworkUpdate();
       };
       row.append(updateBtn);
+      if (isSsh) {
+        const sshBtn = button("Update over SSH", "btn ghost");
+        sshBtn.disabled = frameworkBusy;
+        sshBtn.onclick = () => {
+          void runSshFrameworkUpdate();
+        };
+        row.append(sshBtn);
+      }
       panel.append(row);
       section.append(panel);
       return section;

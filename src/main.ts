@@ -15,7 +15,7 @@ import {
   type Profile,
 } from "./connection/profiles";
 import { errorText, truncate } from "./format";
-import { gatewayCli, localGatewayStatus } from "./connection/gateway";
+import { gatewayCli, localGatewayStatus, remoteFrameworkUpdateOverSsh } from "./connection/gateway";
 import { adoptGatewayLimits } from "./media";
 import {
   payload,
@@ -264,6 +264,16 @@ const actions: Actions = {
       );
     }
     return client.request<{ started: boolean; restart: boolean }>("framework.update");
+  },
+  async updateRemoteFrameworkOverSsh() {
+    const state = store.get();
+    const profile = state.profiles.profiles.find(
+      (candidate) => candidate.id === state.profiles.activeId,
+    );
+    if (!profile || profile.mode !== "ssh") {
+      throw new Error("select an SSH profile before updating over SSH");
+    }
+    return remoteFrameworkUpdateOverSsh(profile.id);
   },
   async approve(approvalId) {
     try {

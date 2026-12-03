@@ -98,9 +98,18 @@ a health check or the user disconnects.
   profile. It sends the additive `framework.update` request; the bridge runs the same
   `sora-desktop update` flow and restarts, and SoraDesk reconnects automatically. The remote
   bridge must advertise `framework_update` (bridge 0.2.5+).
+- **SSH fallback:** when the remote bridge predates `framework_update`, SSH profiles also offer
+  **Update over SSH**. SoraDesk opens a one-shot SSH session with the profile's key and runs a
+  fixed script: `sora-desktop update` when available, otherwise `sora update` followed by
+  `sora-desktop restart`. This works even when the bridge is older; after it restarts, the
+  normal remote button becomes available. Direct-IP profiles have no shell path, so their
+  bridge must be upgraded on the host once.
 - Any paired device may request the update. The command is fixed; the client cannot supply
   a version, repository, or shell command. The bridge leaves itself running if `sora update`
   fails, and writes the updater output to its log.
+- `sora-desktop update` also refreshes an editable bridge checkout: it pulls the repository
+  and reinstalls the bridge before restarting. Non-editable installs are left alone with a
+  note in the log.
 
 ## Profiles
 

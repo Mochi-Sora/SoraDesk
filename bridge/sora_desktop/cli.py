@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import collections
+import importlib.metadata
 import json
 import logging
 import os
@@ -13,6 +14,8 @@ import signal
 import subprocess
 import sys
 import time
+import urllib.parse
+import urllib.request
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -228,6 +231,90 @@ def _find_sora_binary() -> str | None:
     return shutil.which("sora")
 
 
+def _editable_checkout(name: str) -> Path | None:
+    """Return the checkout behind an editable install, if there is one."""
+    try:
+        dist = importlib.metadata.distribution(name)
+        raw = dist.read_text("direct_url.json")
+    except (importlib.metadata.PackageNotFoundError, OSError):
+        return None
+    if not raw:
+        return None
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    if not (data.get("dir_info") or {}).get("editable"):
+        return None
+    url = data.get("url")
+    if not isinstance(url, str):
+        return None
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme != "file":
+        return None
+    checkout = Path(
+        urllib.request.url2pathname(urllib.parse.unquote(parsed.path))
+    )
+    if not (checkout / "pyproject.toml").is_file():
+        return None
+    return checkout
+
+
+def _refresh_bridge() -> bool:
+    """Update an editable bridge checkout and reinstall it in place."""
+    checkout = _editable_checkout("sora-desktop")
+    if checkout is None:
+        print(
+            "sora-desktop is not an editable checkout; skipped the bridge refresh.",
+            file=sys.stderr,
+        )
+        return True
+    repo = checkout.parent if checkout.name == "bridge" else checkout
+    if (repo / ".git").exists():
+        print(f"Updating the bridge checkout at {repo}...")
+        try:
+            pulled = subprocess.run(
+                ["git", "-C", str(repo), "pull", "--ff-only"],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=120,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            print(f"warning: could not update the bridge checkout: {exc}", file=sys.stderr)
+            return False
+        if pulled.returncode != 0:
+            detail = (pulled.stderr or pulled.stdout).strip().splitlines()[-5:]
+            print(
+                "warning: could not update the bridge checkout: " + "; ".join(detail),
+                file=sys.stderr,
+            )
+            return False
+    print(f"Reinstalling the bridge from {checkout}...")
+    try:
+        installed = subprocess.run(
+            [sys.executable, "-m", "pip", "install", "-e", str(checkout)],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=600,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        print(f"warning: could not reinstall the bridge: {exc}", file=sys.stderr)
+        return False
+    if installed.returncode != 0:
+        detail = (installed.stderr or installed.stdout).strip().splitlines()[-15:]
+        print(
+            "warning: could not reinstall the bridge: " + "\n".join(detail),
+            file=sys.stderr,
+        )
+        return False
+    print("Bridge package refreshed.")
+    return True
+
+
 def _update(args: argparse.Namespace) -> int:
     """Update SoraAgent, then restart the bridge so the new framework loads."""
     sora = _find_sora_binary()
@@ -267,6 +354,7 @@ def _update(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return result.returncode
+    _refresh_bridge()
     print("SoraAgent updated. Restarting the desktop bridge...")
     _stop(quiet=True)
     return _start(args)
