@@ -8,6 +8,7 @@ import collections
 import json
 import logging
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -34,6 +35,7 @@ log = logging.getLogger("sora_desktop.cli")
 
 START_TIMEOUT_S = 12.0
 STOP_TIMEOUT_S = 10.0
+UPDATE_TIMEOUT_S = 900.0
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -51,6 +53,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         if command == "restart":
             _stop(args, quiet=True)
             return _start(args)
+        if command == "update":
+            return _update(args)
         if command == "status":
             return _status()
         if command == "logs":
@@ -95,6 +99,10 @@ def _parser() -> argparse.ArgumentParser:
 
     sub.add_parser("stop", help="stop the background bridge")
     sub.add_parser("restart", help="restart the background bridge")
+    sub.add_parser(
+        "update",
+        help="update SoraAgent, then restart the bridge to load the new framework",
+    )
     sub.add_parser("status", help="show bridge status")
 
     logs = sub.add_parser("logs", help="print or follow the bridge log")
@@ -204,6 +212,61 @@ def _start(args: argparse.Namespace) -> int:
         file=sys.stderr,
     )
     return 1
+
+
+def _find_sora_binary() -> str | None:
+    """Locate the ``sora`` CLI in the bridge's own environment first."""
+    explicit = os.getenv("SORA_BIN", "").strip()
+    if explicit:
+        path = Path(explicit).expanduser()
+        if path.is_file():
+            return str(path)
+    name = "sora.exe" if os.name == "nt" else "sora"
+    candidate = Path(sys.executable).with_name(name)
+    if candidate.is_file():
+        return str(candidate)
+    return shutil.which("sora")
+
+
+def _update(args: argparse.Namespace) -> int:
+    """Update SoraAgent, then restart the bridge so the new framework loads."""
+    sora = _find_sora_binary()
+    if sora is None:
+        print(
+            "sora-desktop: could not find the `sora` CLI (checked $SORA_BIN, "
+            "the bridge's Python environment, and PATH)",
+            file=sys.stderr,
+        )
+        return 1
+    env = dict(os.environ)
+    env.setdefault("NO_COLOR", "1")
+    print("Updating SoraAgent...")
+    try:
+        result = subprocess.run(
+            [sora, "update"],
+            stdin=subprocess.DEVNULL,
+            env=env,
+            timeout=UPDATE_TIMEOUT_S,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        print(
+            "sora-desktop: SoraAgent update timed out; the bridge was left running",
+            file=sys.stderr,
+        )
+        return 1
+    except OSError as exc:
+        print(f"sora-desktop: could not run `sora update`: {exc}", file=sys.stderr)
+        return 1
+    if result.returncode != 0:
+        print(
+            "sora-desktop: SoraAgent update failed; the bridge was left running",
+            file=sys.stderr,
+        )
+        return result.returncode
+    print("SoraAgent updated. Restarting the desktop bridge...")
+    _stop(quiet=True)
+    return _start(args)
 
 
 def _stop(args: argparse.Namespace | None = None, *, quiet: bool = False) -> int:

@@ -2,6 +2,14 @@
 
 All notable changes to SoraDesk are documented here.
 
+## [Unreleased]
+
+### Added
+
+- Settings → Local desktop bridge now has an **Update SoraAgent** button. It runs
+  `sora update` with the bridge's own Python environment, then restarts the
+  bridge so the new SoraAgent framework loads.
+
 ## [0.2.3] - 2026-11-23
 
 ### Fixed
