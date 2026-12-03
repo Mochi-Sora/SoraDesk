@@ -270,6 +270,7 @@ export const settingsView: ViewModule = {
 
     let gateway: GatewayState | null = null;
     let gatewayOutput = "";
+    let gatewayBusy = false;
     const gatewayPanel = el("div", "panel");
     const refreshGateway = async (): Promise<void> => {
       if (!isTauri) return;
@@ -281,13 +282,28 @@ export const settingsView: ViewModule = {
       render();
     };
     const runGateway = async (action: string): Promise<void> => {
+      if (gatewayBusy) return;
+      gatewayBusy = true;
+      gatewayOutput =
+        action === "update"
+          ? "Updating SoraAgent and restarting the desktop bridge…"
+          : `$ sora-desktop ${action}`;
+      render();
       try {
         const result = await ctx.actions.gatewayCli(action);
-        gatewayOutput = `$ sora-desktop ${action}\n${result.output || "(no output)"}`;
+        gatewayOutput =
+          action === "update"
+            ? result.output || "(no output)"
+            : `$ sora-desktop ${action}\n${result.output || "(no output)"}`;
+        if (action === "update" && !result.ok) {
+          gatewayOutput += "\n\nUpdate failed; the bridge was left running.";
+        }
       } catch (error) {
         gatewayOutput = errorText(error);
+      } finally {
+        gatewayBusy = false;
+        await refreshGateway();
       }
-      await refreshGateway();
     };
     const buildGatewayPanel = (): void => {
       gatewayPanel.replaceChildren();
@@ -322,15 +338,34 @@ export const settingsView: ViewModule = {
       }
       gatewayPanel.append(list);
 
+      gatewayPanel.append(
+        el(
+          "p",
+          "subtle",
+          "Update SoraAgent installs the latest framework release in the bridge's Python environment, then restarts the bridge so the new code loads.",
+        ),
+      );
+
       const actionsRow = el("div", "btn-row");
+      const updateBtn = button(
+        gatewayBusy ? "Updating SoraAgent…" : "Update SoraAgent",
+        "btn primary",
+      );
+      updateBtn.disabled = gatewayBusy;
+      updateBtn.onclick = () => {
+        void runGateway("update");
+      };
+      actionsRow.append(updateBtn);
       for (const action of ["start", "restart", "stop", "logs"]) {
         const btn = button(action === "logs" ? "Show logs" : action[0].toUpperCase() + action.slice(1), "btn ghost");
+        btn.disabled = gatewayBusy;
         btn.onclick = () => {
           void runGateway(action);
         };
         actionsRow.append(btn);
       }
       const refreshBtn = button("Refresh", "btn ghost");
+      refreshBtn.disabled = gatewayBusy;
       refreshBtn.onclick = () => {
         void refreshGateway();
       };

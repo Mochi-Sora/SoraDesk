@@ -126,9 +126,10 @@ cd ../SoraDesk/bridge
 # Start the bridge in the background.
 ../SoraAgent/.venv/bin/sora-desktop start
 ../SoraAgent/.venv/bin/sora-desktop status
+../SoraAgent/.venv/bin/sora-desktop update   # update SoraAgent, then restart
 ```
 
-The app's Settings → Local desktop bridge buttons (`start` / `restart` / `stop` / logs) look
+The app's Settings → Local desktop bridge buttons (`start` / `restart` / `stop` / `update` / logs) look
 for `sora-desktop` on a fixed path list. If your SoraAgent venv is elsewhere, either export
 `SORA_DESKTOP_BIN` before launching the app, or link the console script into that list:
 
@@ -141,6 +142,10 @@ ln -sf "$(cd ../../SoraAgent && pwd)/.venv/bin/sora-desktop" ~/.sora_agent/venv/
 cd ..
 npm run tauri dev
 ```
+
+**Update SoraAgent** runs `sora update` with the bridge's own Python environment, then
+restarts the bridge so the new framework loads. It uses `SORA_BIN` when set, otherwise the
+`sora` console script beside the bridge's interpreter, then falls back to `PATH`.
 
 Loopback connections are trusted by default, so no pairing prompt appears for local use or an
 SSH tunnel. To require pairing on loopback, set `trust_localhost: false` in

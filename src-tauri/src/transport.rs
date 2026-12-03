@@ -170,6 +170,7 @@ pub async fn gateway_cli(action: String) -> Result<CliOutput, String> {
         "start" => vec!["start"],
         "stop" => vec!["stop"],
         "restart" => vec!["restart"],
+        "update" => vec!["update"],
         "status" => vec!["status"],
         "logs" => vec!["logs", "--tail", "80", "--no-follow"],
         other => return Err(format!("unsupported bridge action: {other}")),

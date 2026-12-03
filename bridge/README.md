@@ -49,6 +49,7 @@ ln -sf "$(cd ../../SoraAgent && pwd)/.venv/bin/sora-desktop" ~/.sora_agent/venv/
 sora-desktop start           # background, writes ~/.sora_agent/run/desktop.json
 sora-desktop status
 sora-desktop logs --tail 80 --no-follow
+sora-desktop update          # update SoraAgent, then restart the bridge
 sora-desktop stop
 ```
 
