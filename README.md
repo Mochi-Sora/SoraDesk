@@ -277,9 +277,10 @@ SoraDesk is part of [SoraPlatform](https://github.com/Mochi-Sora), an umbrella o
 open-source, independent products built against telemetry and bloat. The platform also
 includes [SoraAgent](https://github.com/Mochi-Sora/SoraAgent), the runtime this client
 talks to; [SoraOS](https://github.com/Mochi-Sora/SoraOS), the Arch-based KDE Plasma
-desktop layer with an M1 live image; [SoraSkills](https://www.agensi.io/creators/mochi-sora),
-framework-agnostic agent skills published on Agensi; and the rest of the ten-product
-roadmap. The official site lives at
+desktop layer with an M2b live image;
+[SoraSkills](https://www.agensi.io/creators/mochi-sora), framework-agnostic agent skills
+published on Agensi; and the rest of the ten-product roadmap. The official site lives
+at
 [SoraOfficialWebsite](https://github.com/Mochi-Sora/SoraOfficialWebsite).
 
 ## Licence
