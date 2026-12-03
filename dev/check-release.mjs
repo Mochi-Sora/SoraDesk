@@ -10,7 +10,8 @@
 // platforms fail their update check ("None of the fallback platforms … were
 // found"). This check is the gate that catches that.
 //
-// It reads the release through the GitHub API (drafts need GITHUB_TOKEN), then
+// It reads the release through the GitHub API (drafts need GITHUB_TOKEN; the by-tag
+// endpoint omits drafts, so drafts are found through the release list), then
 // asserts that latest.json exists, names the tagged version, lists every platform
 // the matrix builds, and points at assets that are actually attached. For a
 // published release it also confirms every platform URL returns 200.
@@ -81,9 +82,21 @@ const getRelease = async (repo, tag) => {
   const response = await fetch(`https://api.github.com/repos/${repo}/releases/tags/${tag}`, {
     headers: headers("application/vnd.github+json"),
   });
-  if (response.status === 404) fail(`release ${tag} does not exist in ${repo}`);
-  if (!response.ok) fail(`release lookup failed: HTTP ${response.status} ${await response.text()}`);
-  return response.json();
+  if (response.ok) return response.json();
+  if (response.status !== 404) {
+    fail(`release lookup failed: HTTP ${response.status} ${await response.text()}`);
+  }
+
+  // GitHub's by-tag endpoint omits drafts, so fall back to the release list
+  // (which includes them for an authenticated request).
+  const list = await fetch(`https://api.github.com/repos/${repo}/releases?per_page=100`, {
+    headers: headers("application/vnd.github+json"),
+  });
+  if (!list.ok) fail(`release list failed: HTTP ${list.status} ${await list.text()}`);
+  const releases = await list.json();
+  const match = releases.find((candidate) => candidate.tag_name === tag);
+  if (!match) fail(`release ${tag} does not exist in ${repo}`);
+  return match;
 };
 
 const readManifestText = async (repo, asset) => {
