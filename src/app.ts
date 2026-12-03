@@ -24,6 +24,7 @@ export interface Actions {
   setSpecialistStatus(id: string, status: string): Promise<void>;
   deleteSpecialist(id: string): Promise<void>;
   promoteSpecialist(id: string): Promise<void>;
+  updateRemoteFramework(): Promise<{ started: boolean; restart: boolean }>;
   approve(approvalId: string): Promise<void>;
   deny(approvalId: string): Promise<void>;
   saveProfile(profile: Profile): Promise<void>;

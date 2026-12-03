@@ -62,6 +62,7 @@
 ## Why SoraDesk
 
 - **One protocol, three connections.** Local loopback, supervised SSH, or opt-in direct IP; no duplicated agent state.
+- **Framework updates built in.** Update SoraAgent from Settings; the local or remote bridge restarts into the new framework and the app reconnects.
 - **Chat that streams and asks.** Tool chips, file-edit previews, human approvals, stop/interrupt, and queued drafts.
 - **Specialists, managed.** Inspect, pause/resume, promote, or delete persistent delegation agents from the desktop.
 - **Native files and voice.** Paperclip, drag & drop, paste, image/audio/video/file upload, and microphone voice notes.
@@ -146,6 +147,11 @@ npm run tauri dev
 **Update SoraAgent** runs `sora update` with the bridge's own Python environment, then
 restarts the bridge so the new framework loads. It uses `SORA_BIN` when set, otherwise the
 `sora` console script beside the bridge's interpreter, then falls back to `PATH`.
+
+When the active profile is **SSH** or **direct IP**, Settings also shows **Update remote
+SoraAgent**. It sends the bridge's additive `framework.update` request, which runs the same
+update-and-restart flow on the remote host; SoraDesk reconnects automatically when the bridge
+returns. The remote bridge must advertise `framework_update` (bridge 0.2.5+).
 
 Loopback connections are trusted by default, so no pairing prompt appears for local use or an
 SSH tunnel. To require pairing on loopback, set `trust_localhost: false` in

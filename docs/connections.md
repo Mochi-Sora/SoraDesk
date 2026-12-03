@@ -29,6 +29,7 @@ CLI actions exposed in Settings (local mode only, spawn without a shell):
 ```
 sora-desktop start
 sora-desktop status | restart | stop
+sora-desktop update
 sora-desktop logs --tail 80 --no-follow
 ```
 
@@ -88,6 +89,18 @@ a health check or the user disconnects.
   designed for loopback or a TLS-terminating tunnel, and direct exposure is opt-in.
 - A device token is required; the pairing handshake is identical.
 - The UI states the trade-off explicitly before this mode can be saved.
+
+## Framework updates
+
+- **Local:** Settings → Local desktop bridge runs `sora-desktop update` (never in a shell).
+  It runs `sora update` in the bridge's Python environment, then restarts the bridge.
+- **SSH and direct IP:** Settings shows **Update remote SoraAgent** for the active remote
+  profile. It sends the additive `framework.update` request; the bridge runs the same
+  `sora-desktop update` flow and restarts, and SoraDesk reconnects automatically. The remote
+  bridge must advertise `framework_update` (bridge 0.2.5+).
+- Any paired device may request the update. The command is fixed; the client cannot supply
+  a version, repository, or shell command. The bridge leaves itself running if `sora update`
+  fails, and writes the updater output to its log.
 
 ## Profiles
 

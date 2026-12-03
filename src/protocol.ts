@@ -19,6 +19,7 @@ export type RequestType =
   | "specialists.set_status"
   | "specialists.delete"
   | "specialists.promote"
+  | "framework.update"
   | "approve"
   | "deny"
   | "ping";

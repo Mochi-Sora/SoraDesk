@@ -377,6 +377,70 @@ export const settingsView: ViewModule = {
       }
     };
 
+    // --- remote framework updates ------------------------------------------------
+
+    let frameworkBusy = false;
+    let frameworkMessage = "";
+
+    const runRemoteFrameworkUpdate = async (): Promise<void> => {
+      if (frameworkBusy) return;
+      frameworkBusy = true;
+      frameworkMessage = "Starting the SoraAgent update on the remote host…";
+      render();
+      try {
+        await ctx.actions.updateRemoteFramework();
+        frameworkMessage =
+          "Update started. The remote bridge is restarting; SoraDesk will reconnect automatically.";
+      } catch (error) {
+        frameworkMessage = `Remote update failed: ${errorText(error)}`;
+      } finally {
+        frameworkBusy = false;
+        render();
+      }
+    };
+
+    const buildRemoteFrameworkSection = (profile: Profile): HTMLElement => {
+      const state = ctx.store.get();
+      const sameProfile =
+        state.status.profileId == null || state.status.profileId === profile.id;
+      const connected = state.status.state === "connected" && state.paired && sameProfile;
+      const supported = state.features.includes("framework_update");
+
+      const section = el("section", "section");
+      section.append(el("h3", undefined, "Remote SoraAgent framework"));
+      section.append(
+        el(
+          "p",
+          "subtle",
+          `Updates SoraAgent on ${profile.name} through the ${profile.mode.toUpperCase()} connection, then restarts the remote bridge. SoraDesk reconnects automatically.`,
+        ),
+      );
+
+      const panel = el("div", "panel");
+      let note = "Connect to this profile before updating its framework.";
+      if (connected && !supported) {
+        note =
+          "This bridge does not support remote framework updates. Update the sora-desktop bridge on that host first.";
+      } else if (connected) {
+        note = "Update output is written to the bridge log on the remote host.";
+      }
+      panel.append(el("p", "subtle", frameworkMessage || note));
+
+      const row = el("div", "btn-row");
+      const updateBtn = button(
+        frameworkBusy ? "Updating remote SoraAgent…" : "Update remote SoraAgent",
+        "btn primary",
+      );
+      updateBtn.disabled = frameworkBusy || !connected || !supported;
+      updateBtn.onclick = () => {
+        void runRemoteFrameworkUpdate();
+      };
+      row.append(updateBtn);
+      panel.append(row);
+      section.append(panel);
+      return section;
+    };
+
     // --- dev backend section -----------------------------------------------------
 
     const devPanel = el("div", "panel hidden");
@@ -534,6 +598,12 @@ export const settingsView: ViewModule = {
       buildGatewayPanel();
       gatewaySection.append(gatewayPanel);
       scroll.append(gatewaySection);
+
+      const activeProfile =
+        state.profiles.profiles.find((profile) => profile.id === state.profiles.activeId) ?? null;
+      if (isTauri && activeProfile && activeProfile.mode !== "local") {
+        scroll.append(buildRemoteFrameworkSection(activeProfile));
+      }
 
       if (!isTauri) {
         const devSection = el("section", "section");

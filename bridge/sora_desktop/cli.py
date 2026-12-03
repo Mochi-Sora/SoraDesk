@@ -102,7 +102,7 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_parser(
         "update",
         help="update SoraAgent, then restart the bridge to load the new framework",
-    )
+    ).add_argument("--delay", type=float, default=0.0, help=argparse.SUPPRESS)
     sub.add_parser("status", help="show bridge status")
 
     logs = sub.add_parser("logs", help="print or follow the bridge log")
@@ -240,6 +240,9 @@ def _update(args: argparse.Namespace) -> int:
         return 1
     env = dict(os.environ)
     env.setdefault("NO_COLOR", "1")
+    delay = max(0.0, min(float(getattr(args, "delay", 0.0) or 0.0), 30.0))
+    if delay:
+        time.sleep(delay)
     print("Updating SoraAgent...")
     try:
         result = subprocess.run(
