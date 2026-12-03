@@ -4,6 +4,8 @@ All notable changes to SoraDesk are documented here.
 
 ## [Unreleased]
 
+## [0.2.6] - 2026-12-03
+
 ### Added
 
 - SSH profiles now offer **Update over SSH** for hosts whose bridge predates
@@ -16,6 +18,10 @@ All notable changes to SoraDesk are documented here.
   before restarting, so the bridge stays current after the first 0.2.5 upgrade.
 - The release finalize job now runs with `contents: write`, so GitHub exposes draft
   releases to the completeness check.
+
+### Changed
+
+- App, protocol, Tauri, Cargo, and bridge versions are 0.2.6.
 
 ## [0.2.5] - 2026-12-03
 
