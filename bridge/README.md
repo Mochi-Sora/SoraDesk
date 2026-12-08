@@ -98,8 +98,9 @@ no SoraAgent config found; using desktop defaults (local features on, provider=m
 
 ## Protocol notes
 
-- `hello.result.features` is `["specialists"]`: SoraAgent has no mid-turn injection, so the
-  client queues text while a turn runs.
+- `hello.result.features` is `["specialists", "framework_update"]`: the bridge supports the
+  additive specialists family and remote framework updates. SoraAgent has no mid-turn
+  injection, so the client queues text while a turn runs.
 - Streaming follows both `streaming` in the bridge config and SoraAgent's
   `features.streaming` / `SORA_STREAMING` setting. Deltas are coalesced by the
   handler; the bridge diffs cumulative snapshots before emitting them.
