@@ -40,6 +40,7 @@ from sora_agent.delegation import (
 )
 from sora_agent.files import Attachment
 from sora_agent.persona import apply_persona
+from sora_agent.protocol import PREVIEW_MAX_CHARS, truncate_text
 from sora_agent.runner import RunEvent
 from sora_agent.runtime_setup import (
     approval_mode,
@@ -61,7 +62,6 @@ from sora_agent.runtime_setup import (
 
 from .config import DesktopConfig
 from .media import UploadStore
-from .protocol import PREVIEW_MAX_CHARS, truncate_text
 from .sessions import SessionCatalog
 
 log = logging.getLogger("sora_desktop.runtime")

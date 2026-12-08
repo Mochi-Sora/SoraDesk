@@ -22,8 +22,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from sora_agent.protocol import ERROR_MEDIA_GONE, ERROR_NO_ATTACHMENT, ERROR_TOO_LARGE
+
 from .config import MEDIA_ROOT, ensure_dir
-from .protocol import ERROR_MEDIA_GONE, ERROR_NO_ATTACHMENT, ERROR_TOO_LARGE
 
 UPLOAD_TTL_S = 15 * 60.0
 UPLOAD_KINDS = frozenset({"image", "audio", "video", "file"})

@@ -6,7 +6,6 @@ import asyncio
 import base64
 import functools
 import ipaddress
-import json
 import logging
 import os
 import signal
@@ -21,21 +20,7 @@ from typing import Any
 
 from sora_agent.delegation import DelegationError
 from sora_agent.files import Attachment
-from websockets.asyncio.server import ServerConnection, serve
-from websockets.exceptions import ConnectionClosed
-
-from . import __version__
-from .config import (
-    LOG_PATH,
-    DesktopConfig,
-    clear_run_state,
-    ensure_paths,
-    write_run_state,
-)
-from .devices import DeviceLedger
-from .media import UploadError
-from .media import public as public_attachment
-from .protocol import (
+from sora_agent.protocol import (
     CLOSE_HELLO_TIMEOUT,
     CLOSE_PROTOCOL_ERROR,
     CLOSE_UNAUTHORIZED,
@@ -53,11 +38,26 @@ from .protocol import (
     PROTOCOL_VERSION,
     RequestFrame,
     clamp_int,
+    encode_frame,
     error_response,
     event_frame,
     ok_response,
     parse_request,
 )
+from websockets.asyncio.server import ServerConnection, serve
+from websockets.exceptions import ConnectionClosed
+
+from . import __version__
+from .config import (
+    LOG_PATH,
+    DesktopConfig,
+    clear_run_state,
+    ensure_paths,
+    write_run_state,
+)
+from .devices import DeviceLedger
+from .media import UploadError
+from .media import public as public_attachment
 from .runtime import DesktopRuntime, TurnOutcome
 
 log = logging.getLogger("sora_desktop.server")
@@ -153,9 +153,7 @@ class Client:
             try:
                 if frame is None:
                     return
-                await self.websocket.send(
-                    json.dumps(frame, ensure_ascii=False, separators=(",", ":"))
-                )
+                await self.websocket.send(encode_frame(frame))
             except ConnectionClosed:
                 self.connected = False
                 return
