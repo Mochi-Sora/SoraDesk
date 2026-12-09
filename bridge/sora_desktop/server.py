@@ -14,7 +14,7 @@ import subprocess
 import sys
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any
@@ -903,22 +903,35 @@ class Bridge:
     # -- v2 adapter ------------------------------------------------------------
 
     def _register_v2_handlers(self) -> None:
-        server = self._v2_server
-        server.register("chat.send", self._v2_chat_send)
-        server.register("chat.interrupt", self._v2_interrupt)
-        server.register("chat.approve", self._v2_approve)
-        server.register("chat.deny", self._v2_deny)
-        server.register("sessions.list", self._v2_sessions_list)
-        server.register("sessions.history", self._v2_sessions_history)
-        server.register("memory.stats", self._v2_memory_stats)
-        server.register("specialists.list", self._v2_specialists_list)
-        server.register("specialists.set_status", self._v2_specialist_set_status)
-        server.register("specialists.delete", self._v2_specialist_delete)
-        server.register("specialists.promote", self._v2_specialist_promote)
-        server.register("calendar.list", self._v2_calendar_list)
-        server.register("media.upload", self._v2_media_upload)
-        server.register("media.fetch", self._v2_media_fetch)
-        server.register("core.update", self._v2_update, scopes={SCOPE_UPDATE})
+        self._v2_register("chat.send", self._v2_chat_send)
+        self._v2_register("chat.interrupt", self._v2_interrupt)
+        self._v2_register("chat.approve", self._v2_approve)
+        self._v2_register("chat.deny", self._v2_deny)
+        self._v2_register("sessions.list", self._v2_sessions_list)
+        self._v2_register("sessions.history", self._v2_sessions_history)
+        self._v2_register("memory.stats", self._v2_memory_stats)
+        self._v2_register("specialists.list", self._v2_specialists_list)
+        self._v2_register("specialists.set_status", self._v2_specialist_set_status)
+        self._v2_register("specialists.delete", self._v2_specialist_delete)
+        self._v2_register("specialists.promote", self._v2_specialist_promote)
+        self._v2_register("calendar.list", self._v2_calendar_list)
+        self._v2_register("media.upload", self._v2_media_upload)
+        self._v2_register("media.fetch", self._v2_media_fetch)
+        self._v2_register("core.update", self._v2_update, scopes={SCOPE_UPDATE})
+
+    def _v2_register(
+        self,
+        request_type: str,
+        handler: Callable[[V2Session, dict[str, Any]], Any],
+        *,
+        scopes: Iterable[str] | None = None,
+    ) -> None:
+        """Adapt a dict-typed bridge handler to the core's Mapping-based Handler."""
+
+        def adapted(session: V2Session, params: Mapping[str, Any]) -> Any:
+            return handler(session, dict(params))
+
+        self._v2_server.register(request_type, adapted, scopes=scopes)
 
     def _v2_conn(self, session: V2Session) -> V2Connection:
         conn = self._v2_by_session.get(session)
