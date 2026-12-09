@@ -121,7 +121,7 @@ checkout:
 ```sh
 git init -b main
 git add .
-git commit -m "SoraDesk 0.2.1"
+git commit -m "SoraDesk 0.2.6"
 gh repo create Mochi-Sora/SoraDesk --public --source=. --remote=origin --push
 ```
 
