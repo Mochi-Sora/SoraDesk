@@ -6,10 +6,20 @@
 > Any change to a frame's *meaning* requires a version bump. Additive fields and new event
 > types do **not**.
 >
+> **Deprecated by Sora Protocol v2.** The bridge now speaks Sora Protocol v2
+> (`sora_agent.protocol.v2`, specified in SoraAgent's `Docs/protocol-v2-spec.md`)
+> alongside this frozen v1 contract. A connection is v2 when its first frame carries
+> `"v": 2`; anything else stays on the v1 path described here. v1 is supported until
+> **SoraAgent 0.4.3**, after which it is removed. In SoraDesk, a profile opts in with
+> **Settings → Protocol** (`auto` still selects v1 until v2 becomes the default in
+> Phase 5).
+>
 > Reference implementation of the **server** side for development and conformance testing:
 > [`dev/mock-gateway.mjs`](../dev/mock-gateway.mjs) (implements everything below; exercised by
 > [`dev/smoke.mjs`](../dev/smoke.mjs)). The real bridge is exercised by
-> [`bridge/tests/smoke.py`](../bridge/tests/smoke.py).
+> [`bridge/tests/smoke.py`](../bridge/tests/smoke.py). The same bridge over v2 is covered by
+> [`bridge/tests/v2_smoke.py`](../bridge/tests/v2_smoke.py) and
+> [`dev/v2-smoke.mjs`](../dev/v2-smoke.mjs).
 
 ## 1. Envelope and transport
 

@@ -6,6 +6,7 @@ import asyncio
 import base64
 import functools
 import ipaddress
+import json
 import logging
 import os
 import signal
@@ -18,6 +19,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any
 
+from sora_agent import __version__ as SORA_VERSION
 from sora_agent.delegation import DelegationError
 from sora_agent.files import Attachment
 from sora_agent.protocol import (
@@ -43,6 +45,25 @@ from sora_agent.protocol import (
     event_frame,
     ok_response,
     parse_request,
+)
+from sora_agent.protocol.v2 import (
+    ERROR_UNAUTHORIZED as V2_ERROR_UNAUTHORIZED,
+)
+from sora_agent.protocol.v2 import (
+    SCOPE_CHAT,
+    SCOPE_MEMORY_READ,
+    SCOPE_SESSIONS_READ,
+    SCOPE_UPDATE,
+    DeviceToken,
+    Limits,
+    PairingChallenge,
+    ProtocolError,
+    ProtocolServer,
+    ServerInfo,
+    TokenStore,
+)
+from sora_agent.protocol.v2 import (
+    Session as V2Session,
 )
 from websockets.asyncio.server import ServerConnection, serve
 from websockets.exceptions import ConnectionClosed
@@ -81,6 +102,173 @@ class BridgeError(Exception):
 class RequestOutcome:
     result: dict[str, Any]
     after: Callable[[], None] | None = None
+
+
+BRIDGE_PAIRING_SCOPES = frozenset(
+    {SCOPE_CHAT, SCOPE_SESSIONS_READ, SCOPE_MEMORY_READ, SCOPE_UPDATE}
+)
+
+V2_EVENT_TYPES = {
+    "message": "chat.message",
+    "delta": "chat.delta",
+    "reasoning_delta": "chat.reasoning.delta",
+    "reasoning_end": "chat.reasoning.end",
+    "tool": "chat.tool",
+    "file_edit": "chat.file_edit",
+    "progress": "chat.progress",
+    "approval": "chat.approval",
+    "turn.end": "chat.turn.end",
+    "session.updated": "sessions.updated",
+}
+
+V2_ERROR_CODES = {
+    "protocol_mismatch": "core.protocol_mismatch",
+    "unauthorized": "core.unauthorized",
+    "not_paired": "core.not_paired",
+    "bad_request": "core.bad_request",
+    "unsupported": "core.unsupported",
+    "busy": "chat.busy",
+    "no_session": "sessions.not_found",
+    "no_turn": "chat.no_turn",
+    "no_approval": "chat.no_approval",
+    "no_attachment": "media.not_found",
+    "media_gone": "media.gone",
+    "too_large": "media.too_large",
+    "rate_limited": "core.rate_limited",
+    "internal": "core.internal",
+}
+
+
+class LedgerTokenStore(TokenStore):
+    """Keep v2 tokens in the bridge's existing pairing ledger."""
+
+    def __init__(self, ledger: DeviceLedger) -> None:
+        self.ledger = ledger
+        self._pending: dict[str, PairingChallenge] = {}
+
+    def authenticate(self, token: str) -> DeviceToken | None:
+        if not self.ledger.is_approved(token) or self.ledger.is_revoked(token):
+            return None
+        self.ledger.touch(token)
+        return DeviceToken(token=token, device=token, scopes=BRIDGE_PAIRING_SCOPES)
+
+    def issue(
+        self,
+        device: str,
+        scopes: frozenset[str] | set[str],
+        *,
+        token: str | None = None,
+        ttl_ms: int | None = None,
+    ) -> DeviceToken:
+        value = token or f"local-{uuid.uuid4().hex[:20]}"
+        self.ledger.approve_token(value, device)
+        return DeviceToken(token=value, device=device, scopes=frozenset(scopes))
+
+    def request_pairing(
+        self,
+        device: str,
+        scopes: frozenset[str] | set[str] = BRIDGE_PAIRING_SCOPES,
+        *,
+        ttl_ms: int = 0,
+    ) -> PairingChallenge:
+        token = f"dev-{uuid.uuid4().hex[:24]}"
+        code, expires_at = self.ledger.issue_code(token)
+        challenge = PairingChallenge(
+            code=code,
+            expires_at=int(expires_at * 1000),
+            token=token,
+            device=device,
+            scopes=frozenset(scopes),
+        )
+        self._pending[code.upper()] = challenge
+        return challenge
+
+    def pending(self, code: str) -> PairingChallenge | None:
+        return self._pending.get(code.upper())
+
+    def pending_token(self, code: str) -> str | None:
+        challenge = self.pending(code)
+        return challenge.token if challenge is not None else None
+
+    def approve(self, code: str) -> DeviceToken:
+        challenge = self.pending(code)
+        token = self.ledger.approve_code(code)
+        if (
+            token is None
+            and challenge is not None
+            and self.ledger.is_approved(challenge.token)
+        ):
+            token = challenge.token
+        if token is None:
+            raise ProtocolError(
+                V2_ERROR_UNAUTHORIZED, "pairing code is unknown or expired"
+            )
+        self._pending.pop(code.upper(), None)
+        scopes = challenge.scopes if challenge is not None else BRIDGE_PAIRING_SCOPES
+        device = challenge.device if challenge is not None else token
+        return DeviceToken(token=token, device=device, scopes=frozenset(scopes))
+
+    def deny(self, code: str) -> bool:
+        self._pending.pop(code.upper(), None)
+        self.ledger.deny_code(code)
+        return True
+
+    def revoke(self, token: str) -> bool:
+        if self.ledger.is_revoked(token):
+            return True
+        return self.ledger.revoke(token) is not None
+
+
+class V2Connection:
+    """One WebSocket connection speaking protocol v2."""
+
+    def __init__(self, bridge: Bridge, client: Client) -> None:
+        self.bridge = bridge
+        self.client = client
+        self.session = bridge._v2_server.new_session(
+            remote=client.remote,
+            loopback=bridge._trusted(client.remote),
+        )
+
+    @property
+    def device_token(self) -> str:
+        return self.session.token.token if self.session.token is not None else ""
+
+    def flush(self) -> None:
+        for frame in self.session.drain():
+            self.client.enqueue(frame)
+
+
+class _EventSink:
+    def emit(self, event_type: str, payload: dict[str, Any]) -> None:
+        raise NotImplementedError
+
+    def session_updated(self, payload: dict[str, Any]) -> None:
+        raise NotImplementedError
+
+
+class _V1EventSink(_EventSink):
+    def __init__(self, bridge: Bridge, client: Client) -> None:
+        self.bridge = bridge
+        self.client = client
+
+    def emit(self, event_type: str, payload: dict[str, Any]) -> None:
+        self.bridge._emit_turn_event(self.client, event_type, payload)
+
+    def session_updated(self, payload: dict[str, Any]) -> None:
+        self.client.enqueue(event_frame("session.updated", payload))
+
+
+class _V2EventSink(_EventSink):
+    def __init__(self, bridge: Bridge, conn: V2Connection) -> None:
+        self.bridge = bridge
+        self.conn = conn
+
+    def emit(self, event_type: str, payload: dict[str, Any]) -> None:
+        self.bridge._emit_v2_event(self.conn, event_type, payload)
+
+    def session_updated(self, payload: dict[str, Any]) -> None:
+        self.emit("session.updated", payload)
 
 
 class Client:
@@ -180,6 +368,31 @@ class Bridge:
         self._clients: set[Client] = set()
         self._subscribers: set[Client] = set()
         self._active_turns: dict[str, str] = {}
+        self._v2_connections: set[V2Connection] = set()
+        self._v2_by_session: dict[V2Session, V2Connection] = {}
+        self._v2_tokens = LedgerTokenStore(self.ledger)
+        self._v2_server = ProtocolServer(
+            info=ServerInfo(
+                name="SoraAgent",
+                version=SORA_VERSION,
+                adapter="sora-desktop",
+                adapter_version=__version__,
+            ),
+            limits=Limits(
+                max_frame_bytes=max(
+                    1024 * 1024,
+                    int(config.max_upload_mb * 1024 * 1024 * 4 / 3) + 1024 * 1024,
+                ),
+                max_upload_bytes=config.max_upload_mb * 1024 * 1024,
+                max_fetch_bytes=config.max_fetch_mb * 1024 * 1024,
+                max_inflight=8,
+                replay_window=256,
+                hello_timeout_ms=int(HELLO_TIMEOUT_S * 1000),
+            ),
+            token_store=self._v2_tokens,
+            trust_loopback=True,
+        )
+        self._register_v2_handlers()
         self._update_started = False
         self._server: Any = None
         self._watch_task: asyncio.Task[None] | None = None
@@ -263,11 +476,19 @@ class Bridge:
         self._clients.add(client)
         log.info("connection from %s", remote)
         deadline = asyncio.get_running_loop().time() + HELLO_TIMEOUT_S
+        v2_conn: V2Connection | None = None
         try:
             while True:
                 raw = await self._recv(websocket, client, deadline)
                 if raw is None:
                     return
+                if v2_conn is None and _frame_version(raw) == 2:
+                    v2_conn = self._new_v2_connection(client)
+                if v2_conn is not None:
+                    await self._handle_v2(v2_conn, raw)
+                    if v2_conn.session.close_code is not None or not client.connected:
+                        return
+                    continue
                 frame = parse_request(raw)
                 if frame is None:
                     client.enqueue(
@@ -293,11 +514,32 @@ class Bridge:
         finally:
             self._clients.discard(client)
             self._subscribers.discard(client)
+            if v2_conn is not None:
+                self._v2_connections.discard(v2_conn)
+                self._v2_by_session.pop(v2_conn.session, None)
+                self._v2_server.close_session(v2_conn.session)
+                if v2_conn.device_token:
+                    self.runtime.uploads.release(v2_conn.device_token)
             if client.device_token:
                 self.runtime.uploads.release(client.device_token)
             await client.close()
             await client.wait_closed()
             log.info("connection from %s closed", remote)
+
+    def _new_v2_connection(self, client: Client) -> V2Connection:
+        conn = V2Connection(self, client)
+        self._v2_connections.add(conn)
+        self._v2_by_session[conn.session] = conn
+        return conn
+
+    async def _handle_v2(self, conn: V2Connection, raw: str) -> None:
+        frames = await self._v2_server.process(conn.session, raw)
+        for frame in frames:
+            conn.client.enqueue(frame)
+        if conn.session.hello_received:
+            conn.client.hello_ok = True
+        if conn.session.close_code is not None and conn.client.connected:
+            await conn.client.close(conn.session.close_code, "protocol closed")
 
     async def _recv(
         self, websocket: ServerConnection, client: Client, deadline: float
@@ -494,6 +736,31 @@ class Bridge:
                         await client.close(CLOSE_UNAUTHORIZED, "revoked")
                         self._clients.discard(client)
                         self._subscribers.discard(client)
+                for conn in list(self._v2_connections):
+                    session = conn.session
+                    if not session.authenticated and session.pending_code:
+                        code = session.pending_code
+                        token = self._v2_tokens.pending_token(code)
+                        if token and self.ledger.is_approved(token):
+                            try:
+                                self._v2_server.approve_pairing(code)
+                            except ProtocolError:
+                                log.debug("v2 pairing approval failed", exc_info=True)
+                            else:
+                                conn.flush()
+                        elif token and self.ledger.code_for_token(token) is None:
+                            self._v2_server.deny_pairing(code)
+                            conn.flush()
+                    elif (
+                        session.authenticated
+                        and session.token is not None
+                        and self.ledger.is_revoked(session.token.token)
+                    ):
+                        self._v2_server.revoke_token(session.token.token)
+                        conn.flush()
+                        await conn.client.close(CLOSE_UNAUTHORIZED, "revoked")
+                        self._v2_connections.discard(conn)
+                        self._v2_by_session.pop(session, None)
             except asyncio.CancelledError:
                 return
             except Exception:
@@ -505,7 +772,9 @@ class Bridge:
         loop = asyncio.get_running_loop()
         params = frame.body
         if frame.type == "chat.send":
-            return self._chat_send(client, params)
+            return self._chat_send(
+                client.device_token or "", params, _V1EventSink(self, client)
+            )
         if frame.type == "events.subscribe":
             return self._subscribe(client)
         if frame.type == "events.unsubscribe":
@@ -514,7 +783,8 @@ class Bridge:
             return self._interrupt(params)
         if frame.type == "media.upload":
             return await loop.run_in_executor(
-                self.executor, functools.partial(self._upload, client, params)
+                self.executor,
+                functools.partial(self._upload, client.device_token or "", params),
             )
         if frame.type == "media.fetch":
             return await loop.run_in_executor(
@@ -630,7 +900,206 @@ class Bridge:
         log.info("framework update requested; restarting the bridge shortly")
         return RequestOutcome({"started": True, "restart": True})
 
-    def _chat_send(self, client: Client, params: dict[str, Any]) -> RequestOutcome:
+    # -- v2 adapter ------------------------------------------------------------
+
+    def _register_v2_handlers(self) -> None:
+        server = self._v2_server
+        server.register("chat.send", self._v2_chat_send)
+        server.register("chat.interrupt", self._v2_interrupt)
+        server.register("chat.approve", self._v2_approve)
+        server.register("chat.deny", self._v2_deny)
+        server.register("sessions.list", self._v2_sessions_list)
+        server.register("sessions.history", self._v2_sessions_history)
+        server.register("memory.stats", self._v2_memory_stats)
+        server.register("specialists.list", self._v2_specialists_list)
+        server.register("specialists.set_status", self._v2_specialist_set_status)
+        server.register("specialists.delete", self._v2_specialist_delete)
+        server.register("specialists.promote", self._v2_specialist_promote)
+        server.register("calendar.list", self._v2_calendar_list)
+        server.register("media.upload", self._v2_media_upload)
+        server.register("media.fetch", self._v2_media_fetch)
+        server.register("core.update", self._v2_update, scopes={SCOPE_UPDATE})
+
+    def _v2_conn(self, session: V2Session) -> V2Connection:
+        conn = self._v2_by_session.get(session)
+        if conn is None:
+            raise ProtocolError("core.internal", "unknown v2 session")
+        return conn
+
+    def _v2_error(self, exc: BridgeError) -> ProtocolError:
+        return ProtocolError(
+            V2_ERROR_CODES.get(exc.code, "core.internal"),
+            exc.message,
+            exc.details,
+            retryable=exc.code == ERROR_BUSY,
+        )
+
+    def _v2_call(self, fn: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+        try:
+            return fn()
+        except BridgeError as exc:
+            raise self._v2_error(exc) from exc
+
+    def _v2_chat_send(
+        self, session: V2Session, params: dict[str, Any]
+    ) -> dict[str, Any]:
+        conn = self._v2_conn(session)
+        try:
+            outcome = self._chat_send(
+                conn.device_token, params, _V2EventSink(self, conn)
+            )
+        except BridgeError as exc:
+            raise self._v2_error(exc) from exc
+        if outcome.after is not None:
+            asyncio.get_running_loop().call_soon(outcome.after)
+        return outcome.result
+
+    def _v2_interrupt(
+        self, _session: V2Session, params: dict[str, Any]
+    ) -> dict[str, Any]:
+        return self._v2_call(lambda: self._interrupt(params).result)
+
+    def _v2_approve(
+        self, _session: V2Session, params: dict[str, Any]
+    ) -> dict[str, Any]:
+        return self._v2_call(lambda: self._resolve_approval(True, params).result)
+
+    def _v2_deny(
+        self, _session: V2Session, params: dict[str, Any]
+    ) -> dict[str, Any]:
+        return self._v2_call(lambda: self._resolve_approval(False, params).result)
+
+    async def _v2_sessions_list(
+        self, _session: V2Session, params: dict[str, Any]
+    ) -> dict[str, Any]:
+        try:
+            limit = clamp_int(params.get("limit"), 50, 1, 200)
+            cursor = params.get("cursor")
+            return await asyncio.get_running_loop().run_in_executor(
+                self.executor,
+                functools.partial(
+                    self.runtime.catalog.list,
+                    limit=limit,
+                    cursor=cursor if isinstance(cursor, str) else None,
+                ),
+            )
+        except BridgeError as exc:
+            raise self._v2_error(exc) from exc
+
+    async def _v2_sessions_history(
+        self, _session: V2Session, params: dict[str, Any]
+    ) -> dict[str, Any]:
+        try:
+            session_id = _require_string(params, "session_id")
+            limit = clamp_int(params.get("limit"), 100, 1, 500)
+            before = params.get("before")
+            result = await asyncio.get_running_loop().run_in_executor(
+                self.executor,
+                functools.partial(
+                    self.runtime.catalog.history,
+                    session_id,
+                    limit=limit,
+                    before=before if isinstance(before, str) else None,
+                ),
+            )
+            if result is None:
+                raise ProtocolError(
+                    "sessions.not_found", f"unknown session {session_id}"
+                )
+            return result
+        except BridgeError as exc:
+            raise self._v2_error(exc) from exc
+
+    async def _v2_memory_stats(
+        self, _session: V2Session, _params: dict[str, Any]
+    ) -> dict[str, Any]:
+        return await asyncio.get_running_loop().run_in_executor(
+            self.executor, self.runtime.memory_stats
+        )
+
+    async def _v2_specialists_list(
+        self, _session: V2Session, _params: dict[str, Any]
+    ) -> dict[str, Any]:
+        return await asyncio.get_running_loop().run_in_executor(
+            self.executor, self.runtime.specialists_list
+        )
+
+    async def _v2_specialist_set_status(
+        self, _session: V2Session, params: dict[str, Any]
+    ) -> dict[str, Any]:
+        try:
+            agent_id = _require_string(params, "id")
+            status = _require_string(params, "status")
+            return await asyncio.get_running_loop().run_in_executor(
+                self.executor,
+                functools.partial(self.runtime.specialist_set_status, agent_id, status),
+            )
+        except BridgeError as exc:
+            raise self._v2_error(exc) from exc
+
+    async def _v2_specialist_delete(
+        self, _session: V2Session, params: dict[str, Any]
+    ) -> dict[str, Any]:
+        try:
+            agent_id = _require_string(params, "id")
+            return await asyncio.get_running_loop().run_in_executor(
+                self.executor,
+                functools.partial(self.runtime.specialist_delete, agent_id),
+            )
+        except BridgeError as exc:
+            raise self._v2_error(exc) from exc
+
+    async def _v2_specialist_promote(
+        self, _session: V2Session, params: dict[str, Any]
+    ) -> dict[str, Any]:
+        try:
+            agent_id = _require_string(params, "id")
+            return await asyncio.get_running_loop().run_in_executor(
+                self.executor,
+                functools.partial(self.runtime.specialist_promote, agent_id),
+            )
+        except BridgeError as exc:
+            raise self._v2_error(exc) from exc
+
+    async def _v2_calendar_list(
+        self, _session: V2Session, params: dict[str, Any]
+    ) -> dict[str, Any]:
+        limit = clamp_int(params.get("limit"), 200, 1, 500)
+        return await asyncio.get_running_loop().run_in_executor(
+            self.executor, functools.partial(self.runtime.calendar_list, limit)
+        )
+
+    async def _v2_media_upload(
+        self, session: V2Session, params: dict[str, Any]
+    ) -> dict[str, Any]:
+        conn = self._v2_conn(session)
+        try:
+            outcome = await asyncio.get_running_loop().run_in_executor(
+                self.executor, functools.partial(self._upload, conn.device_token, params)
+            )
+            return outcome.result
+        except BridgeError as exc:
+            raise self._v2_error(exc) from exc
+
+    async def _v2_media_fetch(
+        self, _session: V2Session, params: dict[str, Any]
+    ) -> dict[str, Any]:
+        try:
+            outcome = await asyncio.get_running_loop().run_in_executor(
+                self.executor, functools.partial(self._fetch, params)
+            )
+            return outcome.result
+        except BridgeError as exc:
+            raise self._v2_error(exc) from exc
+
+    def _v2_update(
+        self, _session: V2Session, _params: dict[str, Any]
+    ) -> dict[str, Any]:
+        return self._v2_call(lambda: self._framework_update().result)
+
+    def _chat_send(
+        self, device_token: str, params: dict[str, Any], sink: _EventSink
+    ) -> RequestOutcome:
         raw_session = params.get("session_id")
         if raw_session is None:
             session_id = self.runtime.new_session_id()
@@ -659,7 +1128,7 @@ class Bridge:
         if not text.strip() and not raw_ids:
             raise BridgeError(ERROR_BAD_REQUEST, "text or an attachment is required")
 
-        token = client.device_token or ""
+        token = device_token or ""
         uploads = self.runtime.uploads
         records = []
         for attachment_id in raw_ids:
@@ -715,8 +1184,7 @@ class Bridge:
         self._active_turns[session_id] = turn_id
 
         def after() -> None:
-            self._emit_turn_event(
-                client,
+            sink.emit(
                 "message",
                 {
                     "session_id": session_id,
@@ -730,7 +1198,7 @@ class Bridge:
             )
             asyncio.create_task(
                 self._run_turn(
-                    client,
+                    sink,
                     session_id=session_id,
                     turn_id=turn_id,
                     text=text,
@@ -804,7 +1272,30 @@ class Bridge:
             if subscriber is not source:
                 subscriber.enqueue(frame)
 
-    def _upload(self, client: Client, params: dict[str, Any]) -> RequestOutcome:
+    def _emit_v2_event(
+        self, conn: V2Connection, event_type: str, payload: dict[str, Any]
+    ) -> None:
+        loop = self._loop
+        if loop is None or loop.is_closed():
+            return
+        loop.call_soon_threadsafe(self._deliver_v2_event, conn, event_type, payload)
+        frame = event_frame(event_type, payload)
+        loop.call_soon_threadsafe(self._enqueue_subscribers, frame)
+
+    def _deliver_v2_event(
+        self, conn: V2Connection, event_type: str, payload: dict[str, Any]
+    ) -> None:
+        if not conn.client.connected:
+            return
+        mapped = V2_EVENT_TYPES.get(event_type, f"chat.{event_type}")
+        conn.session.send_event(mapped, payload)
+        conn.flush()
+
+    def _enqueue_subscribers(self, frame: dict[str, Any]) -> None:
+        for subscriber in list(self._subscribers):
+            subscriber.enqueue(frame)
+
+    def _upload(self, device_token: str, params: dict[str, Any]) -> RequestOutcome:
         name = params.get("name")
         mime = params.get("mime")
         kind = params.get("kind")
@@ -823,7 +1314,7 @@ class Bridge:
             duration_ms = max(0, int(duration))
         try:
             record = self.runtime.uploads.store(
-                client.device_token or "",
+                device_token or "",
                 kind=kind,
                 data=data,
                 name=name,
@@ -852,7 +1343,7 @@ class Bridge:
 
     async def _run_turn(
         self,
-        client: Client,
+        sink: _EventSink,
         *,
         session_id: str,
         turn_id: str,
@@ -870,9 +1361,7 @@ class Bridge:
                     turn_id=turn_id,
                     text=text,
                     attachments=attachments,
-                    emit=lambda event_type, payload: self._emit_turn_event(
-                        client, event_type, payload
-                    ),
+                    emit=lambda event_type, payload: sink.emit(event_type, payload),
                 ),
             )
         except Exception as exc:
@@ -887,7 +1376,7 @@ class Bridge:
         }
         if outcome.error:
             payload["error"] = outcome.error
-        self._emit_turn_event(client, "turn.end", payload)
+        sink.emit("turn.end", payload)
         try:
             meta = await loop.run_in_executor(
                 self.executor, self.runtime.catalog.meta, session_id
@@ -895,16 +1384,13 @@ class Bridge:
         except Exception:  # noqa: BLE001 - metadata is cosmetic
             meta = None
         if meta is not None:
-            client.enqueue(
-                event_frame(
-                    "session.updated",
-                    {
-                        "session_id": session_id,
-                        "title": meta["title"],
-                        "updated_at": meta["updated_at"],
-                        "message_count": meta["message_count"],
-                    },
-                )
+            sink.session_updated(
+                {
+                    "session_id": session_id,
+                    "title": meta["title"],
+                    "updated_at": meta["updated_at"],
+                    "message_count": meta["message_count"],
+                }
             )
 
 
@@ -917,6 +1403,16 @@ def _require_string(params: dict[str, Any], name: str) -> str:
 
 def _compatible(version: object) -> bool:
     return version == PROTOCOL_VERSION
+
+
+def _frame_version(raw: str) -> object:
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    return data.get("v")
 
 
 def _peer_ip(websocket: ServerConnection) -> str:

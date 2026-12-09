@@ -55,13 +55,14 @@
 | Connect a real SoraAgent backend | [Real SoraAgent backend](#real-soraagent-backend) |
 | Connect over SSH to a VPS | [Real SoraAgent backend](#real-soraagent-backend) and [connection modes](docs/connections.md) |
 | Build the desktop app yourself | [Desktop app](#desktop-app-needs-the-rust-toolchain) |
-| Understand the client/server protocol | [docs/protocol.md](docs/protocol.md) |
+| Understand the client/server protocol | [docs/protocol.md](docs/protocol.md) (v1, frozen) and SoraAgent's `Docs/protocol-v2-spec.md` |
 | Cut a release | [docs/release.md](docs/release.md) |
 | Ask a question | [Discord](https://discord.gg/s8W6JfBSMH) |
 
 ## Why SoraDesk
 
-- **One protocol, three connections.** Local loopback, supervised SSH, or opt-in direct IP; no duplicated agent state.
+- **One protocol family, three connections.** Sora Protocol v2 is the target wire format; the frozen v1 contract still works through the same bridge. Local loopback, supervised SSH, or opt-in direct IP; no duplicated agent state.
+- **Opt into v2 per profile.** Settings → Protocol selects `auto`, `v2`, or `v1`; the bridge serves both on one port and picks by the first frame's `v`.
 - **Framework updates built in.** Update SoraAgent from Settings; the local or remote bridge restarts into the new framework and the app reconnects.
 - **Chat that streams and asks.** Tool chips, file-edit previews, human approvals, stop/interrupt, and queued drafts.
 - **Specialists, managed.** Inspect, pause/resume, promote, or delete persistent delegation agents from the desktop.
@@ -100,6 +101,8 @@ same protocol frames the desktop app uses. Try:
   `sora delegate create`, pause/resume them, promote provisional agents, or delete them;
 - `npm run smoke` — a 69-check conformance suite for [`docs/protocol.md`](docs/protocol.md)
   against the mock gateway.
+- `npm run smoke:v2` — drives the real bridge over Sora Protocol v2 and checks the client's
+  v1↔v2 translation (hello, ping, a chat turn). Needs `../SoraAgent/.venv`.
 
 ### Desktop app (needs the Rust toolchain)
 
@@ -179,19 +182,21 @@ sora-desktop pairing revoke <token-prefix>
 SoraDesk/
 ├── .github/workflows/     # CI + tagged release builds
 ├── docs/
-│   ├── protocol.md        # the frozen frame contract
+│   ├── protocol.md        # the frozen v1 frame contract
 │   ├── connections.md     # local / SSH / IP semantics and tunnel rules
 │   └── release.md         # signing, notarization, updater key, release process
 ├── dev/
-│   ├── mock-gateway.mjs   # reference implementation of the protocol
-│   ├── smoke.mjs          # protocol conformance checks
+│   ├── mock-gateway.mjs   # reference implementation of protocol v1
+│   ├── smoke.mjs          # protocol v1 conformance checks
+│   ├── v2-smoke.mjs       # v2 client translation against the live bridge
 │   └── check-versions.mjs # keeps package/tauri/client versions aligned
 ├── bridge/                # Python bridge to SoraAgent
-│   ├── sora_desktop/      # server, runtime adapter, sessions, media, pairing, CLI
-│   └── tests/smoke.py     # end-to-end bridge checks
+│   ├── sora_desktop/      # server (v1 + v2), runtime adapter, sessions, media, pairing, CLI
+│   └── tests/             # smoke.py (v1) and v2_smoke.py (v2)
 ├── src/                   # UI (vanilla TypeScript)
 │   ├── main.ts            # shell, router, wiring
-│   ├── protocol.ts        # frame types — mirrors docs/protocol.md
+│   ├── protocol.ts        # v1 frame types — mirrors docs/protocol.md
+│   ├── protocolV2.ts      # v1 ↔ Sora Protocol v2 translation
 │   ├── chat.ts            # events → transcript (streaming, tools, approvals, one box per turn)
 │   ├── media.ts           # attachments: classify, base64, upload, voice notes
 │   ├── connection/        # client, profiles, bridge CLI helpers
@@ -207,12 +212,14 @@ SoraDesk/
         └── ws.rs          # protocol client, status machine, reconnect loop
 ```
 
-The load-bearing idea: **all three connection modes are the same protocol**. SSH is a
+The load-bearing idea: **all three connection modes carry the same protocol family**. SSH is a
 tunnel, not a transport — see [`docs/connections.md`](docs/connections.md).
 
 Design rules:
 
-- one protocol everywhere, even locally — no second code path;
+- one protocol family everywhere, even locally — no second code path;
+- Sora Protocol v2 is the target; the bridge keeps the frozen v1 contract alive until
+  SoraAgent 0.4.3, selected per connection by the first frame's `v`;
 - pairing-code device authorization (revocable), never passwords;
 - direct IP is opt-in, requires TLS + token, and plaintext `ws://` is refused for
   non-loopback hosts;

@@ -1,0 +1,324 @@
+#!/usr/bin/env python3
+"""End-to-end smoke test for the SoraDesk bridge speaking protocol v2.
+
+Run it with SoraAgent's environment:
+
+    ../SoraAgent/.venv/bin/python tests/v2_smoke.py
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+import os
+import sys
+import tempfile
+import time
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+_TMP = tempfile.TemporaryDirectory(prefix="soradsk-v2-smoke-")
+TMP = Path(_TMP.name)
+os.environ["SORA_DESKTOP_ROOT"] = str(TMP / "desktop")
+os.environ["SORA_DESKTOP_RUN_ROOT"] = str(TMP / "run")
+os.environ["SORA_SESSIONS_ROOT"] = str(TMP / "sessions")
+os.environ["SORA_CALENDAR_DB"] = str(TMP / "calendar.db")
+os.environ["SORA_PROVIDER"] = "mock"
+os.environ["SORA_TOOLS"] = "demo"
+os.environ["SORA_MEMORY"] = "0"
+os.environ["SORA_DELEGATIONS_ROOT"] = str(TMP / "delegations")
+os.environ["SORA_APPROVAL"] = "off"
+os.environ["SORA_FILES"] = "0"
+
+from websockets.asyncio.client import connect
+
+from sora_desktop.config import DesktopConfig
+from sora_desktop.server import Bridge
+
+PNG_1X1 = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII="
+)
+
+
+def check(name: str, condition: bool, detail: str = "") -> None:
+    if condition:
+        print(f"  ok   {name}")
+        return
+    raise AssertionError(f"{name}{': ' + detail if detail else ''}")
+
+
+def _matches(event: dict[str, Any], match: dict[str, Any]) -> bool:
+    return all(event.get(key) == value for key, value in match.items())
+
+
+class V2Client:
+    def __init__(self, websocket: Any) -> None:
+        self.ws = websocket
+        self.events: list[dict[str, Any]] = []
+        self._next_id = 0
+
+    async def request(
+        self,
+        request_type: str,
+        params: dict[str, Any] | None = None,
+        timeout: float = 20.0,
+    ) -> dict[str, Any]:
+        self._next_id += 1
+        request_id = f"r{self._next_id}"
+        frame = {
+            "v": 2,
+            "id": request_id,
+            "type": request_type,
+            "params": params or {},
+        }
+        await self.ws.send(json.dumps(frame, separators=(",", ":")))
+        deadline = time.monotonic() + timeout
+        while True:
+            data = await self._recv(max(0.1, deadline - time.monotonic()))
+            if data.get("id") == request_id and "ok" in data:
+                return data
+            if "event" in data:
+                self.events.append(data)
+            else:
+                raise AssertionError(f"unexpected frame while waiting for {request_type}: {data}")
+
+    async def next_event(self, timeout: float = 30.0) -> dict[str, Any]:
+        if self.events:
+            return self.events.pop(0)
+        data = await self._recv(timeout)
+        if "event" not in data:
+            raise AssertionError(f"expected an event, got {data}")
+        return data
+
+    async def wait_event(
+        self,
+        event_type: str,
+        match: dict[str, Any] | None = None,
+        timeout: float = 30.0,
+    ) -> dict[str, Any]:
+        match = match or {}
+        for index, event in enumerate(self.events):
+            if event.get("type") == event_type and _matches(event.get("event", {}), match):
+                return self.events.pop(index)
+        deadline = time.monotonic() + timeout
+        while True:
+            data = await self._recv(max(0.1, deadline - time.monotonic()))
+            if "event" in data and data.get("type") == event_type and _matches(
+                data.get("event", {}), match
+            ):
+                return data
+            self.events.append(data)
+
+    async def collect_turn(self, turn_id: str) -> dict[str, Any]:
+        deltas: list[str] = []
+        messages: list[dict[str, Any]] = []
+        tools: list[dict[str, Any]] = []
+        other: list[dict[str, Any]] = []
+        end: dict[str, Any] | None = None
+        while end is None:
+            event = await self.next_event()
+            payload = event.get("event", {})
+            if event.get("type") == "chat.delta" and payload.get("turn_id") == turn_id:
+                deltas.append(payload.get("text_delta", ""))
+            elif event.get("type") == "chat.message" and payload.get("turn_id") == turn_id:
+                messages.append(payload)
+            elif event.get("type") == "chat.tool" and payload.get("turn_id") == turn_id:
+                tools.append(payload)
+            elif event.get("type") == "chat.turn.end" and payload.get("turn_id") == turn_id:
+                end = payload
+            else:
+                other.append(event)
+        self.events.extend(other)
+        assistant = "".join(
+            message.get("text", "")
+            for message in messages
+            if message.get("role") == "assistant"
+        )
+        return {
+            "deltas": deltas,
+            "messages": messages,
+            "tools": tools,
+            "end": end,
+            "text": assistant,
+        }
+
+    async def _recv(self, timeout: float) -> dict[str, Any]:
+        raw = await asyncio.wait_for(self.ws.recv(), timeout=timeout)
+        data = json.loads(raw)
+        if not isinstance(data, dict):
+            raise TypeError(f"frame is not an object: {data}")
+        return data
+
+
+async def _start_bridge(*, trust_localhost: bool) -> tuple[Bridge, asyncio.Task[None], str]:
+    bridge = Bridge(DesktopConfig(port=0, trust_localhost=trust_localhost))
+    task = asyncio.create_task(bridge.run())
+    while bridge.port == 0:
+        if task.done():
+            await task
+        await asyncio.sleep(0.02)
+    return bridge, task, f"ws://127.0.0.1:{bridge.port}"
+
+
+async def _stop_bridge(bridge: Bridge, task: asyncio.Task[None]) -> None:
+    bridge.stop()
+    await asyncio.wait_for(task, timeout=30)
+
+
+def _hello(token: str | None = None) -> dict[str, Any]:
+    return {
+        "client": {
+            "name": "SoraDesk v2 smoke",
+            "product": "soradesk",
+            "version": "0.0.1",
+            "platform": "test",
+        },
+        "protocol": {"min": 2, "max": 2},
+        "capabilities": [
+            "core.hello",
+            "core.ping",
+            "chat.send",
+            "chat.streaming",
+            "sessions.list",
+            "sessions.history",
+            "memory.stats",
+            "calendar.list",
+            "specialists.list",
+            "media.upload",
+            "media.fetch",
+        ],
+        "auth": {"token": token},
+    }
+
+
+async def _loopback_session() -> None:
+    bridge, task, url = await _start_bridge(trust_localhost=True)
+    try:
+        async with connect(url, max_size=32 * 1024 * 1024) as websocket:
+            client = V2Client(websocket)
+            print("v2 handshake")
+            hello = await client.request("core.hello", _hello())
+            result = hello["result"]
+            check("protocol v2", result["protocol"] == 2)
+            check("loopback is paired", result["auth"]["paired"] is True)
+            check("chat scope", "chat" in result["auth"]["scopes"])
+            check("update scope", "update" in result["auth"]["scopes"])
+            check("chat capability", "chat.send" in result["capabilities"])
+            check("chat namespace", "chat" in result["namespaces"])
+
+            ping = await client.request("core.ping", {"ts": 123})
+            check("ping echoes ts", ping["result"]["ts"] == 123)
+            check("ping server time", isinstance(ping["result"]["server_time"], int))
+
+            print("v2 turn")
+            sent = await client.request(
+                "chat.send", {"session_id": None, "text": "hello from v2"}
+            )
+            session_id = sent["result"]["session_id"]
+            turn_id = sent["result"]["turn_id"]
+            turn = await client.collect_turn(turn_id)
+            user_echo = next(
+                message for message in turn["messages"] if message.get("role") == "user"
+            )
+            check("user echo text", user_echo["text"] == "hello from v2")
+            check("turn completed", turn["end"]["status"] == "completed")
+            check("assistant text", bool(turn["text"].strip()))
+
+            print("v2 sessions")
+            listed = await client.request("sessions.list", {"limit": 50})
+            ids = [item["id"] for item in listed["result"]["sessions"]]
+            check("session listed", session_id in ids)
+            history = await client.request(
+                "sessions.history", {"session_id": session_id, "limit": 100}
+            )
+            check("history has messages", bool(history["result"]["messages"]))
+
+            print("v2 read-only views")
+            memory = await client.request("memory.stats", {})
+            check("memory disabled shape", memory["result"]["enabled"] is False)
+            calendar = await client.request("calendar.list", {})
+            check("calendar enabled", calendar["result"]["enabled"] is True)
+            specialists = await client.request("specialists.list", {})
+            check("specialists list", isinstance(specialists["result"]["specialists"], list))
+            check("specialists store", isinstance(specialists["result"]["store"], str))
+
+            print("v2 media")
+            upload = await client.request(
+                "media.upload",
+                {
+                    "name": "pixel.png",
+                    "mime": "image/png",
+                    "kind": "image",
+                    "data": base64.b64encode(PNG_1X1).decode("ascii"),
+                },
+            )
+            attachment_id = upload["result"]["attachment_id"]
+            check("upload size", upload["result"]["size"] == len(PNG_1X1))
+            sent = await client.request(
+                "chat.send",
+                {
+                    "session_id": session_id,
+                    "text": "",
+                    "attachments": [attachment_id],
+                },
+            )
+            media_turn = await client.collect_turn(sent["result"]["turn_id"])
+            check("attachment turn completed", media_turn["end"]["status"] == "completed")
+            fetched = await client.request(
+                "media.fetch",
+                {"session_id": session_id, "attachment_id": attachment_id},
+            )
+            check(
+                "fetched bytes match",
+                fetched["result"]["data"]
+                == base64.b64encode(PNG_1X1).decode("ascii"),
+            )
+
+            print("v2 errors")
+            unknown = await client.request("core.nope", {})
+            check("unknown request rejected", unknown["ok"] is False)
+            check("unknown request code", unknown["error"]["code"] == "core.unsupported")
+    finally:
+        await _stop_bridge(bridge, task)
+
+
+async def _pairing_session() -> None:
+    bridge, task, url = await _start_bridge(trust_localhost=False)
+    try:
+        async with connect(url, max_size=32 * 1024 * 1024) as websocket:
+            client = V2Client(websocket)
+            print("v2 pairing")
+            hello = await client.request("core.hello", _hello())
+            auth = hello["result"]["auth"]
+            check("untrusted loopback is unpaired", auth["paired"] is False)
+            check("pairing reason", auth.get("reason") == "missing")
+            code = auth["pairing"]["code"]
+
+            token = bridge.ledger.approve_code(code)
+            check("CLI approved code", bool(token))
+            approved = await client.wait_event("core.pairing.approved", timeout=10)
+            check("approval event token", approved["event"]["device_token"] == token)
+
+            paired = await client.request("core.hello", _hello(token=token))
+            check("paired after approval", paired["result"]["auth"]["paired"] is True)
+            listed = await client.request("sessions.list", {"limit": 10})
+            check("paired request works", isinstance(listed["result"]["sessions"], list))
+    finally:
+        await _stop_bridge(bridge, task)
+
+
+async def run() -> None:
+    await _loopback_session()
+    await _pairing_session()
+
+
+if __name__ == "__main__":
+    try:
+        asyncio.run(run())
+    finally:
+        _TMP.cleanup()
+    print("v2 smoke: all checks passed")

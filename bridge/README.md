@@ -1,7 +1,8 @@
 # SoraDesk bridge
 
 A local WebSocket bridge that exposes a **SoraAgent** runtime to the SoraDesk
-Tauri client using the protocol in [`../docs/protocol.md`](../docs/protocol.md).
+Tauri client using Sora Protocol v2, with the frozen v1 contract still available
+through the same socket.
 
 The bridge is a thin adapter, not a second agent: it builds SoraAgent's own
 provider, tools, memory, identity, calendar, sessions, and `ChatHandler`, then
@@ -9,6 +10,25 @@ translates the handler's cumulative stream snapshots into protocol `delta`
 events and one authoritative `message` per segment. Streaming is enabled by
 default; when it is disabled or the provider cannot stream, the bridge sends a
 single complete `message` event instead.
+
+## Protocol versions
+
+One listener serves both wire versions. The bridge reads the first frame: a
+frame with `"v": 2` opens a v2 connection handled by
+`sora_agent.protocol.v2.ProtocolServer`; anything else stays on the v1 path
+described in [`../docs/protocol.md`](../docs/protocol.md). The two share
+`DeviceLedger` for pairing and revocable tokens, and the same `_EventSink`
+abstraction drives events for both.
+
+| Version | Status | Removed |
+| --- | --- | --- |
+| v2 (Sora Protocol v2) | Default target; opt-in from SoraDesk Settings → Protocol | — |
+| v1 | Frozen compatibility shim | SoraAgent 0.4.3 |
+
+Tests: `tests/smoke.py` covers v1 end to end; `tests/v2_smoke.py` covers the v2
+handshake, chat, sessions, media, read-only views, and pairing on a real
+`websockets` client. The client translation is covered by
+[`../dev/v2-smoke.mjs`](../dev/v2-smoke.mjs).
 
 ## Install
 

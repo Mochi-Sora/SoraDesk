@@ -20,6 +20,7 @@ import {
   type RequestType,
 } from "../protocol";
 import { devPort, isTauri, setDeviceToken, type Profile } from "./profiles";
+import { fromV2Frame, resolveProtocol, toV2Request } from "../protocolV2";
 
 export type ConnectionState =
   | "disconnected"
@@ -81,6 +82,7 @@ export class Client {
   private readonly pending = new Map<string, Pending>();
 
   private profile: Profile | null = null;
+  private protocol: "v1" | "v2" = "v1";
   private token: string | null = null;
   private bridge: Promise<void> | null = null;
   private helloInFlight = false;
@@ -109,6 +111,7 @@ export class Client {
 
   async connect(profile: Profile): Promise<void> {
     this.profile = profile;
+    this.protocol = resolveProtocol(profile.protocol);
     this.token = profile.token ?? null;
     this.manualClose = false;
     this.emitPairing(null);
@@ -123,6 +126,7 @@ export class Client {
   /** Adopt a profile's token without starting a connection (used when Rust auto-connects). */
   adopt(profile: Profile): void {
     this.profile = profile;
+    this.protocol = resolveProtocol(profile.protocol);
     this.token = profile.token ?? null;
   }
 
@@ -202,12 +206,13 @@ export class Client {
   }
 
   private async writeFrame(frame: RequestFrame): Promise<void> {
+    const outbound = this.protocol === "v2" ? toV2Request(frame) : frame;
     if (isTauri) {
-      await invoke("send", { frame: JSON.stringify(frame) });
+      await invoke("send", { frame: JSON.stringify(outbound) });
       return;
     }
     if (this.socket && this.socket.readyState === WebSocket.OPEN) {
-      this.socket.send(JSON.stringify(frame));
+      this.socket.send(JSON.stringify(outbound));
       return;
     }
     throw new Error("not connected");
@@ -248,39 +253,41 @@ export class Client {
   }
 
   private handleFrame(value: unknown): void {
-    if (isResponse(value)) {
-      const pending = this.pending.get(value.id);
+    const frame = this.protocol === "v2" ? fromV2Frame(value) : value;
+    if (frame === null) return;
+    if (isResponse(frame)) {
+      const pending = this.pending.get(frame.id);
       if (!pending) return;
       clearTimeout(pending.timer);
-      this.pending.delete(value.id);
-      if (value.ok) {
-        pending.resolve(value.result ?? {});
+      this.pending.delete(frame.id);
+      if (frame.ok) {
+        pending.resolve(frame.result ?? {});
       } else {
         pending.reject(
           new ProtocolRequestError(
-            value.error?.code ?? "internal",
-            value.error?.message ?? "request failed",
+            frame.error?.code ?? "internal",
+            frame.error?.message ?? "request failed",
           ),
         );
       }
       return;
     }
-    if (!isEvent(value)) return;
+    if (!isEvent(frame)) return;
 
-    if (value.type === "pairing.approved") {
-      const token = typeof value.event.device_token === "string" ? value.event.device_token : null;
+    if (frame.type === "pairing.approved") {
+      const token = typeof frame.event.device_token === "string" ? frame.event.device_token : null;
       if (token) {
         this.token = token;
         void this.persistToken(token).then(() => this.sendHello());
       }
       return;
     }
-    if (value.type === "pairing.denied") {
+    if (frame.type === "pairing.denied") {
       this.emitPairing(null);
       return;
     }
 
-    for (const handler of this.eventHandlers) handler(value);
+    for (const handler of this.eventHandlers) handler(frame);
   }
 
   private async persistToken(token: string | null): Promise<void> {

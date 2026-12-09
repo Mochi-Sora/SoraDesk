@@ -12,6 +12,7 @@
     "tauri": "tauri",
     "mock": "node dev/mock-gateway.mjs",
     "smoke": "node dev/smoke.mjs",
+    "smoke:v2": "node dev/v2-smoke.mjs",
     "check-versions": "node dev/check-versions.mjs",
     "check-release": "node dev/check-release.mjs"
   },
