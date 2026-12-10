@@ -14,6 +14,10 @@
 > **Settings → Protocol** (`auto` still selects v1 until v2 becomes the default in
 > Phase 5).
 >
+> v2 replaces the v1-only observer extension in §3.5 with general
+> `events.subscribe` topics and the `observe` scope. SoraAvatar uses that path and
+> is capped to `observe` by its product profile.
+>
 > Reference implementation of the **server** side for development and conformance testing:
 > [`dev/mock-gateway.mjs`](../dev/mock-gateway.mjs) (implements everything below; exercised by
 > [`dev/smoke.mjs`](../dev/smoke.mjs)). The real bridge is exercised by

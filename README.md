@@ -63,6 +63,7 @@
 
 - **One protocol family, three connections.** Sora Protocol v2 is the target wire format; the frozen v1 contract still works through the same bridge. Local loopback, supervised SSH, or opt-in direct IP; no duplicated agent state.
 - **Opt into v2 per profile.** Settings → Protocol selects `auto`, `v2`, or `v1`; the bridge serves both on one port and picks by the first frame's `v`.
+- **Observable by design.** The bridge publishes v2 `events.subscribe` topics (`chat`, `sessions`), so companions can follow activity with the `observe` scope without chat access.
 - **Framework updates built in.** Update SoraAgent from Settings; the local or remote bridge restarts into the new framework and the app reconnects.
 - **Chat that streams and asks.** Tool chips, file-edit previews, human approvals, stop/interrupt, and queued drafts.
 - **Specialists, managed.** Inspect, pause/resume, promote, or delete persistent delegation agents from the desktop.

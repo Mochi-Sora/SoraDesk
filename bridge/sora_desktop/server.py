@@ -52,11 +52,13 @@ from sora_agent.protocol.v2 import (
 from sora_agent.protocol.v2 import (
     SCOPE_CHAT,
     SCOPE_MEMORY_READ,
+    SCOPE_OBSERVE,
     SCOPE_SESSIONS_READ,
     SCOPE_UPDATE,
     DeviceToken,
     Limits,
     PairingChallenge,
+    ProductProfile,
     ProtocolError,
     ProtocolServer,
     ServerInfo,
@@ -391,6 +393,11 @@ class Bridge:
             ),
             token_store=self._v2_tokens,
             trust_loopback=True,
+            event_topics=("chat", "sessions"),
+            products={
+                "soradesk": ProductProfile(),
+                "soraavatar": ProductProfile(scopes=frozenset({SCOPE_OBSERVE})),
+            },
         )
         self._register_v2_handlers()
         self._update_started = False
@@ -1278,6 +1285,14 @@ class Bridge:
             return
         frame = event_frame(event_type, payload)
         loop.call_soon_threadsafe(self._fan_out, source, frame)
+        mapped = _v2_event_name(event_type)
+        loop.call_soon_threadsafe(
+            self._publish_v2_event,
+            _v2_topic(mapped),
+            mapped,
+            payload,
+            None,
+        )
 
     def _fan_out(self, source: Client, frame: dict[str, Any]) -> None:
         source.enqueue(frame)
@@ -1294,15 +1309,42 @@ class Bridge:
         loop.call_soon_threadsafe(self._deliver_v2_event, conn, event_type, payload)
         frame = event_frame(event_type, payload)
         loop.call_soon_threadsafe(self._enqueue_subscribers, frame)
+        mapped = _v2_event_name(event_type)
+        loop.call_soon_threadsafe(
+            self._publish_v2_event,
+            _v2_topic(mapped),
+            mapped,
+            payload,
+            conn.session,
+        )
 
     def _deliver_v2_event(
         self, conn: V2Connection, event_type: str, payload: dict[str, Any]
     ) -> None:
         if not conn.client.connected:
             return
-        mapped = V2_EVENT_TYPES.get(event_type, f"chat.{event_type}")
-        conn.session.send_event(mapped, payload)
+        conn.session.send_event(_v2_event_name(event_type), payload)
         conn.flush()
+
+    def _publish_v2_event(
+        self,
+        topic: str,
+        event_type: str,
+        payload: dict[str, Any],
+        exclude: V2Session | None,
+    ) -> None:
+        """Fan an event into the v2 hub and flush the subscriber connections."""
+        try:
+            recipients = self._v2_server.publish(
+                topic, event_type, payload, exclude=exclude
+            )
+        except ProtocolError:
+            log.debug("dropping event for undeclared topic %s", topic, exc_info=True)
+            return
+        for session in dict.fromkeys(recipients):
+            conn = self._v2_by_session.get(session)
+            if conn is not None:
+                conn.flush()
 
     def _enqueue_subscribers(self, frame: dict[str, Any]) -> None:
         for subscriber in list(self._subscribers):
@@ -1416,6 +1458,14 @@ def _require_string(params: dict[str, Any], name: str) -> str:
 
 def _compatible(version: object) -> bool:
     return version == PROTOCOL_VERSION
+
+
+def _v2_event_name(event_type: str) -> str:
+    return V2_EVENT_TYPES.get(event_type, f"chat.{event_type}")
+
+
+def _v2_topic(event_type: str) -> str:
+    return "sessions" if event_type.startswith("sessions.") else "chat"
 
 
 def _frame_version(raw: str) -> object:

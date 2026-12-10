@@ -169,11 +169,11 @@ async def _stop_bridge(bridge: Bridge, task: asyncio.Task[None]) -> None:
     await asyncio.wait_for(task, timeout=30)
 
 
-def _hello(token: str | None = None) -> dict[str, Any]:
+def _hello(token: str | None = None, product: str = "soradesk") -> dict[str, Any]:
     return {
         "client": {
             "name": "SoraDesk v2 smoke",
-            "product": "soradesk",
+            "product": product,
             "version": "0.0.1",
             "platform": "test",
         },
@@ -190,6 +190,8 @@ def _hello(token: str | None = None) -> dict[str, Any]:
             "specialists.list",
             "media.upload",
             "media.fetch",
+            "events.subscribe",
+            "events.replay",
         ],
         "auth": {"token": token},
     }
@@ -311,8 +313,55 @@ async def _pairing_session() -> None:
         await _stop_bridge(bridge, task)
 
 
+async def _observer_session() -> None:
+    bridge, task, url = await _start_bridge(trust_localhost=True)
+    try:
+        async with connect(url, max_size=32 * 1024 * 1024) as owner_ws:
+            owner = V2Client(owner_ws)
+            await owner.request("core.hello", _hello(product="soradesk"))
+
+            async with connect(url, max_size=32 * 1024 * 1024) as observer_ws:
+                observer = V2Client(observer_ws)
+                print("v2 observer")
+                hello = await observer.request(
+                    "core.hello", _hello(product="soraavatar")
+                )
+                scopes = hello["result"]["auth"]["scopes"]
+                check("avatar scopes capped", scopes == ["observe"])
+
+                subscribed = await observer.request(
+                    "events.subscribe", {"topics": ["chat"]}
+                )
+                check("subscribed to chat", bool(subscribed["result"]["subscription_id"]))
+
+                sent = await owner.request(
+                    "chat.send", {"session_id": None, "text": "observe me"}
+                )
+                turn_id = sent["result"]["turn_id"]
+
+                delta = await observer.wait_event(
+                    "chat.delta", {"turn_id": turn_id}, timeout=15
+                )
+                check("observer saw a delta", "topic" in delta)
+                check("delta topic", delta["topic"] == "chat")
+                end = await observer.wait_event(
+                    "chat.turn.end", {"turn_id": turn_id}, timeout=15
+                )
+                check("observer saw turn end", end["topic"] == "chat")
+
+                denied = await observer.request("chat.send", {"text": "nope"})
+                check("observer cannot chat", denied["ok"] is False)
+                check(
+                    "observer denied code",
+                    denied["error"]["code"] == "core.unauthorized",
+                )
+    finally:
+        await _stop_bridge(bridge, task)
+
+
 async def run() -> None:
     await _loopback_session()
+    await _observer_session()
     await _pairing_session()
 
 

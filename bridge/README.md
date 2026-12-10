@@ -26,9 +26,21 @@ abstraction drives events for both.
 | v1 | Frozen compatibility shim | SoraAgent 0.4.3 |
 
 Tests: `tests/smoke.py` covers v1 end to end; `tests/v2_smoke.py` covers the v2
-handshake, chat, sessions, media, read-only views, and pairing on a real
-`websockets` client. The client translation is covered by
-[`../dev/v2-smoke.mjs`](../dev/v2-smoke.mjs).
+handshake, chat, sessions, media, read-only views, pairing, and a live
+SoraAvatar-style observer on a real `websockets` client. The client translation is
+covered by [`../dev/v2-smoke.mjs`](../dev/v2-smoke.mjs).
+
+## Observers and plugins
+
+The bridge declares the `chat` and `sessions` topics and publishes every turn into
+the v2 event hub, so any paired client with the `observe` scope can subscribe with
+`events.subscribe` and follow activity without owning a session. The
+`soraavatar` product is capped to `observe`; the owning client is excluded from
+its own fan-out. The v1 observer extension remains for the frozen contract.
+
+Plugins are a SoraAgent core feature (`plugins.*`); this bridge does not host any
+by default. A plugin-provided namespace (for example `office.*`) appears only
+after its signed manifest is enabled on the core.
 
 ## Install
 
