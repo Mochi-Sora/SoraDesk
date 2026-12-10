@@ -3,8 +3,8 @@
 //  * Desktop (Tauri): Rust owns the socket `/ tunnel / reconnect loop; frames cross the
 //    IPC boundary via the `soradesk://frame` and `soradesk://status` events, outgoing
 //    frames go through the `send` command.
-//  * Browser (dev): a direct WebSocket with the same frame handling, used with
-//    `npm run mock` so the UI can be developed without Rust or the bridge.
+//  * Browser (dev): a direct WebSocket with the same frame handling, used against the
+//    local `sora-desktop` bridge so the UI can be developed without Rust.
 
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";

@@ -1,6 +1,6 @@
 // Connection profiles. In the desktop app these live in Rust (`src-tauri/src/config.rs`);
-// when the UI runs in a plain browser (`npm run dev` against dev/mock-gateway.mjs) a single
-// synthetic profile backed by localStorage is used instead.
+// when the UI runs in a plain browser against the local bridge a single synthetic
+// profile backed by localStorage is used instead.
 
 import { invoke } from "@tauri-apps/api/core";
 

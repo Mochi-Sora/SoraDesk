@@ -151,8 +151,7 @@ Set the release secrets (repository → Settings → Secrets and variables → A
    `package-lock.json` (`npm version 0.3.0 --no-git-tag-version` updates both),
    `src-tauri/tauri.conf.json`, `src/protocol.ts` (`APP_VERSION`),
    `src-tauri/Cargo.toml` with its `Cargo.lock` entry, and the bridge
-   (`bridge/pyproject.toml`, `bridge/sora_desktop/__init__.py`, and the version
-   assertion in `bridge/tests/smoke.py`). Give the CHANGELOG section a released
+   (`bridge/pyproject.toml`, `bridge/sora_desktop/__init__.py`). Give the CHANGELOG section a released
    heading (start a new `[Unreleased]` heading at the top when the next cycle
    begins) and refresh the README badge. Run
    `npm run check-versions` to confirm they agree — CI enforces the

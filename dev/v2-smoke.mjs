@@ -2,7 +2,7 @@
 // dev/v2-smoke.mjs — end-to-end check of the SoraDesk v2 client translation
 // against the real desktop bridge speaking Sora Protocol v2.
 //
-//   npm run smoke:v2
+//   npm run smoke
 //
 // Node's native type stripping imports src/protocolV2.ts directly, so no build
 // step is needed. Requires SoraAgent installed in an environment the script can
