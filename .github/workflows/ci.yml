@@ -20,7 +20,6 @@ jobs:
       - run: npm ci
       - run: npm run check-versions
       - run: npm run build
-      - run: npm run smoke
       - uses: actions/checkout@v4
         with:
           repository: Mochi-Sora/SoraAgent
@@ -30,7 +29,7 @@ jobs:
           python-version: "3.12"
       - run: pip install -e SoraAgent "websockets>=15,<17"
       - name: v2 client translation against the live bridge
-        run: npm run smoke:v2
+        run: npm run smoke
         env:
           SORA_AGENT_PYTHON: python
 
@@ -82,5 +81,4 @@ jobs:
       - run: pip install "ruff>=0.9"
       - run: ruff check sora_desktop tests
       - run: pip install -e ../SoraAgent -e .
-      - run: python tests/smoke.py
       - run: python tests/v2_smoke.py

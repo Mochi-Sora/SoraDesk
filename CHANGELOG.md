@@ -2,6 +2,23 @@
 
 All notable changes to SoraDesk are documented here.
 
+## [0.3.0] - 2026-12-10
+
+### Removed
+
+- The v1 wire protocol. SoraDesk now speaks Sora Protocol v2 only; the bridge
+  rejects v1 frames with `core.protocol_mismatch` and close code 4400.
+- The per-profile **Protocol** setting and the client-side v1/v2 switch.
+- The v1 mock gateway (`dev/mock-gateway.mjs`), its 69-check suite, and the v1
+  bridge smoke test.
+
+### Changed
+
+- The client translation layer is the only protocol adapter: it translates the
+  internal UI frame shapes to and from the v2 envelope.
+- `npm run smoke` now runs the v2 bridge/client end-to-end check.
+- App, protocol, Tauri, Cargo, and bridge versions are 0.3.0.
+
 ## [0.2.7] - 2026-12-10
 
 ### Changed

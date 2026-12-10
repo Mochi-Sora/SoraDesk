@@ -4,8 +4,6 @@
 
 import { invoke } from "@tauri-apps/api/core";
 
-import type { ProtocolMode } from "../protocolV2";
-
 export type ConnectionMode = "local" | "ssh" | "ip";
 
 export interface Profile {
@@ -19,7 +17,6 @@ export interface Profile {
   url?: string | null;
   token?: string | null;
   autoConnect?: boolean | null;
-  protocol?: ProtocolMode | null;
 }
 
 export interface ProfilesState {
@@ -61,7 +58,6 @@ export function devProfile(): Profile {
     name: "Local dev bridge",
     mode: "local",
     token: devToken(),
-    protocol: "auto",
   };
 }
 

@@ -15,7 +15,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { mkdtemp, rm } from "node:fs/promises";
 
-import { fromV2Frame, resolveProtocol, toV2Request } from "../src/protocolV2.ts";
+import { fromV2Frame, toV2Request } from "../src/protocolV2.ts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.dirname(HERE);
@@ -122,10 +122,6 @@ let child = null;
 let socket = null;
 
 try {
-  check("auto resolves to v2", resolveProtocol("auto") === "v2");
-  check("null resolves to v2", resolveProtocol(null) === "v2");
-  check("v2 resolves to v2", resolveProtocol("v2") === "v2");
-  check("v1 stays v1", resolveProtocol("v1") === "v1");
   check(
     "untranslatable events are dropped",
     fromV2Frame({ v: 2, type: "core.unknown", event: {} }) === null,
@@ -197,8 +193,8 @@ try {
     check("turn produced messages", types.includes("message"), types.join(","));
     check("turn ended", types.includes("turn.end"), types.join(","));
     check(
-      "v1 frame versions preserved",
-      events.every((frame) => frame.v === 1),
+      "internal frames carry no wire version",
+      events.every((frame) => !("v" in frame)),
     );
   }
 

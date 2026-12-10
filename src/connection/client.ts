@@ -1,4 +1,4 @@
-// The protocol client: one implementation of docs/protocol.md with two backends.
+// The protocol client: one Sora Protocol v2 implementation with two backends.
 //
 //  * Desktop (Tauri): Rust owns the socket `/ tunnel / reconnect loop; frames cross the
 //    IPC boundary via the `soradesk://frame` and `soradesk://status` events, outgoing
@@ -20,7 +20,7 @@ import {
   type RequestType,
 } from "../protocol";
 import { devPort, isTauri, setDeviceToken, type Profile } from "./profiles";
-import { fromV2Frame, resolveProtocol, toV2Request } from "../protocolV2";
+import { fromV2Frame, toV2Request } from "../protocolV2";
 
 export type ConnectionState =
   | "disconnected"
@@ -82,7 +82,6 @@ export class Client {
   private readonly pending = new Map<string, Pending>();
 
   private profile: Profile | null = null;
-  private protocol: "v1" | "v2" = "v1";
   private token: string | null = null;
   private bridge: Promise<void> | null = null;
   private helloInFlight = false;
@@ -111,7 +110,6 @@ export class Client {
 
   async connect(profile: Profile): Promise<void> {
     this.profile = profile;
-    this.protocol = resolveProtocol(profile.protocol);
     this.token = profile.token ?? null;
     this.manualClose = false;
     this.emitPairing(null);
@@ -126,7 +124,6 @@ export class Client {
   /** Adopt a profile's token without starting a connection (used when Rust auto-connects). */
   adopt(profile: Profile): void {
     this.profile = profile;
-    this.protocol = resolveProtocol(profile.protocol);
     this.token = profile.token ?? null;
   }
 
@@ -206,7 +203,7 @@ export class Client {
   }
 
   private async writeFrame(frame: RequestFrame): Promise<void> {
-    const outbound = this.protocol === "v2" ? toV2Request(frame) : frame;
+    const outbound = toV2Request(frame);
     if (isTauri) {
       await invoke("send", { frame: JSON.stringify(outbound) });
       return;
@@ -253,7 +250,7 @@ export class Client {
   }
 
   private handleFrame(value: unknown): void {
-    const frame = this.protocol === "v2" ? fromV2Frame(value) : value;
+    const frame = fromV2Frame(value);
     if (frame === null) return;
     if (isResponse(frame)) {
       const pending = this.pending.get(frame.id);

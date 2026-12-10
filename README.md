@@ -7,7 +7,7 @@
 <p align="center"><strong>SoraAgent, on your desktop.</strong></p>
 
 <p align="center">
-  <a href="https://github.com/Mochi-Sora/SoraDesk/releases"><img src="https://img.shields.io/badge/version-0.2.7-1f6feb" alt="Version 0.2.7"></a>
+  <a href="https://github.com/Mochi-Sora/SoraDesk/releases"><img src="https://img.shields.io/badge/version-0.3.0-1f6feb" alt="Version 0.3.0"></a>
   <a href="https://tauri.app/"><img src="https://img.shields.io/badge/Tauri-v2-24c8db" alt="Tauri v2"></a>
   <a href="https://github.com/Mochi-Sora/SoraDesk/releases"><img src="https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux-555" alt="macOS, Windows, Linux"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--only-2ea44f" alt="AGPL-3.0-only"></a>
@@ -17,13 +17,13 @@
   <a href="https://discord.gg/s8W6JfBSMH">Discord</a> ·
   <a href="https://mochi-sora.github.io/SoraOfficialWebsite/">Website</a> ·
   <a href="https://github.com/Mochi-Sora/SoraDesk/releases/latest">Download</a> ·
-  <a href="docs/protocol.md">Protocol</a> ·
+  <a href="https://github.com/Mochi-Sora/SoraAgent/blob/main/docs/protocol/v2.md">Protocol</a> ·
   <a href="https://github.com/Mochi-Sora/SoraAgent">SoraAgent</a>
 </p>
 
 **SoraDesk is the native desktop client for [SoraAgent](https://github.com/Mochi-Sora/SoraAgent).** It gives a local or remote SoraAgent runtime a real window: streaming chat, persistent sessions, Specialists, calendar, memories, attachments, voice notes, approvals, and settings — over a direct local connection, a supervised SSH tunnel, or opt-in direct IP.
 
-> **Status:** v0.2.7 is published. SoraDesk is a **client**, not a standalone agent: it needs SoraAgent **0.4.2+** (0.4.3 recommended) and the matching `sora-desktop` bridge. Updater artifacts are signed; macOS and Windows installers are unsigned, so first launch may show a Gatekeeper or SmartScreen warning.
+> **Status:** v0.3.0 is published. SoraDesk is a **client**, not a standalone agent: it needs SoraAgent **0.4.4+** and the matching `sora-desktop` bridge. Updater artifacts are signed; macOS and Windows installers are unsigned, so first launch may show a Gatekeeper or SmartScreen warning.
 
 ## At a glance
 
@@ -55,55 +55,51 @@
 | Connect a real SoraAgent backend | [Real SoraAgent backend](#real-soraagent-backend) |
 | Connect over SSH to a VPS | [Real SoraAgent backend](#real-soraagent-backend) and [connection modes](docs/connections.md) |
 | Build the desktop app yourself | [Desktop app](#desktop-app-needs-the-rust-toolchain) |
-| Understand the client/server protocol | [docs/protocol.md](docs/protocol.md) (v1, frozen) and SoraAgent's `Docs/protocol-v2-spec.md` |
+| Understand the client/server protocol | [Sora Protocol v2](https://github.com/Mochi-Sora/SoraAgent/blob/main/docs/protocol/v2.md) and the [migration guide](https://github.com/Mochi-Sora/SoraAgent/blob/main/docs/protocol/v1-to-v2.md) |
 | Cut a release | [docs/release.md](docs/release.md) |
 | Ask a question | [Discord](https://discord.gg/s8W6JfBSMH) |
 
 ## Why SoraDesk
 
-- **One protocol family, three connections.** Sora Protocol v2 is the default wire format; the frozen v1 contract still works through the same bridge until 0.5.0. Local loopback, supervised SSH, or opt-in direct IP; no duplicated agent state.
-- **Sora Protocol v2 by default.** Settings → Protocol selects `auto`, `v2`, or `v1`; `auto` uses v2. The bridge serves both on one port and picks by the first frame's `v`.
+- **One protocol, three connections.** Sora Protocol v2 over local loopback, supervised SSH, or opt-in direct IP; no duplicated agent state.
+- **v2 all the way down.** SoraDesk 0.3.0 speaks Sora Protocol v2 only; the v1 wire path was removed with SoraAgent 0.4.4.
 - **Observable by design.** The bridge publishes v2 `events.subscribe` topics (`chat`, `sessions`), so companions can follow activity with the `observe` scope without chat access.
 - **Framework updates built in.** Update SoraAgent from Settings; the local or remote bridge restarts into the new framework and the app reconnects.
 - **Chat that streams and asks.** Tool chips, file-edit previews, human approvals, stop/interrupt, and queued drafts.
 - **Specialists, managed.** Inspect, pause/resume, promote, or delete persistent delegation agents from the desktop.
 - **Native files and voice.** Paperclip, drag & drop, paste, image/audio/video/file upload, and microphone voice notes.
 - **Polished at the edges.** Long session and profile names truncate cleanly at the 900 px minimum width, approval cards stay scoped to their conversation, and the Memories grid stays balanced on desktop and narrow windows.
-- **Yours to inspect.** AGPL-3.0-only, local data, and a documented protocol with a mock gateway.
+- **Yours to inspect.** AGPL-3.0-only, local data, and a documented protocol with a live-bridge smoke test.
 
 ## Download
 
 Get the latest build from [GitHub Releases](https://github.com/Mochi-Sora/SoraDesk/releases/latest).
-v0.2.7 ships a universal macOS `.dmg`, a Windows NSIS installer, and Linux
+v0.3.0 ships a universal macOS `.dmg`, a Windows NSIS installer, and Linux
 `.AppImage`, `.deb`, and `.rpm` packages. The updater artifacts are signed; the
 macOS and Windows installers are unsigned for now.
 
 ## Quickstart
 
-### UI development, without Rust or SoraAgent (recommended first run)
+### UI development
 
 ```bash
 npm install
-npm run mock     # terminal 1: mock gateway on ws://127.0.0.1:18791
-npm run dev      # terminal 2: open the printed URL in a browser
+npm run dev      # open the printed URL in a browser
 ```
 
-The UI detects it is running outside Tauri and talks directly to the mock gateway with the
-same protocol frames the desktop app uses. Try:
+The UI detects that it is running outside Tauri and talks directly to the local
+`sora-desktop` bridge over Sora Protocol v2 on `ws://127.0.0.1:18791`. Start the
+bridge with `sora-desktop start`, or run `python -m sora_desktop serve` from
+`bridge/` in the SoraAgent environment. Try:
 
-- `hello` — auto-pairs the dev profile;
 - send any message — streamed deltas, a final message, `turn.end`;
-- include `tool` in a message — the approval flow (`Approve` / `Deny`), tool and file-edit chips;
-- include `long` in a message — a long stream to exercise `Stop` (turn interrupt);
-- attach files (paperclip, drag & drop, or paste), record a voice note with the microphone, and
-  send — each uploads first (`media.upload`) and is echoed back on the user message;
+- approve or deny a consequential tool call;
+- attach files (paperclip, drag & drop, or paste) and send a voice note;
 - while an answer streams, press Enter to **queue** the draft; Esc stops the turn;
 - open **Specialists** to inspect persistent delegation agents created with
   `sora delegate create`, pause/resume them, promote provisional agents, or delete them;
-- `npm run smoke` — a 69-check conformance suite for [`docs/protocol.md`](docs/protocol.md)
-  against the mock gateway.
-- `npm run smoke:v2` — drives the real bridge over Sora Protocol v2 and checks the client's
-  v1↔v2 translation (hello, ping, a chat turn). Needs `../SoraAgent/.venv`.
+- `npm run smoke` — drives the real bridge over Sora Protocol v2 and checks the
+  client envelope translation (hello, ping, a chat turn). Needs `../SoraAgent/.venv`.
 
 ### Desktop app (needs the Rust toolchain)
 
@@ -183,21 +179,19 @@ sora-desktop pairing revoke <token-prefix>
 SoraDesk/
 ├── .github/workflows/     # CI + tagged release builds
 ├── docs/
-│   ├── protocol.md        # the frozen v1 frame contract
+│   ├── protocol.md        # pointer to the canonical Sora Protocol v2 spec
 │   ├── connections.md     # local / SSH / IP semantics and tunnel rules
 │   └── release.md         # signing, notarization, updater key, release process
 ├── dev/
-│   ├── mock-gateway.mjs   # reference implementation of protocol v1
-│   ├── smoke.mjs          # protocol v1 conformance checks
 │   ├── v2-smoke.mjs       # v2 client translation against the live bridge
 │   └── check-versions.mjs # keeps package/tauri/client versions aligned
 ├── bridge/                # Python bridge to SoraAgent
-│   ├── sora_desktop/      # server (v1 + v2), runtime adapter, sessions, media, pairing, CLI
-│   └── tests/             # smoke.py (v1) and v2_smoke.py (v2)
+│   ├── sora_desktop/      # v2 server, runtime adapter, sessions, media, pairing, CLI
+│   └── tests/             # v2_smoke.py
 ├── src/                   # UI (vanilla TypeScript)
 │   ├── main.ts            # shell, router, wiring
-│   ├── protocol.ts        # v1 frame types — mirrors docs/protocol.md
-│   ├── protocolV2.ts      # v1 ↔ Sora Protocol v2 translation
+│   ├── protocol.ts        # internal UI frame shapes
+│   ├── protocolV2.ts      # internal shapes ↔ Sora Protocol v2 envelope
 │   ├── chat.ts            # events → transcript (streaming, tools, approvals, one box per turn)
 │   ├── media.ts           # attachments: classify, base64, upload, voice notes
 │   ├── connection/        # client, profiles, bridge CLI helpers
@@ -213,14 +207,13 @@ SoraDesk/
         └── ws.rs          # protocol client, status machine, reconnect loop
 ```
 
-The load-bearing idea: **all three connection modes carry the same protocol family**. SSH is a
+The load-bearing idea: **all three connection modes carry the same protocol**. SSH is a
 tunnel, not a transport — see [`docs/connections.md`](docs/connections.md).
 
 Design rules:
 
-- one protocol family everywhere, even locally — no second code path;
-- Sora Protocol v2 is the target; the bridge keeps the frozen v1 contract alive until
-  SoraAgent 0.4.3, selected per connection by the first frame's `v`;
+- one protocol everywhere, even locally — no second code path;
+- Sora Protocol v2 only; the v1 wire path was removed in SoraAgent 0.4.4;
 - pairing-code device authorization (revocable), never passwords;
 - direct IP is opt-in, requires TLS + token, and plaintext `ws://` is refused for
   non-loopback hosts;
@@ -248,7 +241,7 @@ under `~/.sora_agent/sessions/`.
 
 ## Attachments
 
-Composer media follows [`docs/protocol.md`](docs/protocol.md) §3.1: every file is uploaded with
+Composer media follows [Sora Protocol v2 §14](https://github.com/Mochi-Sora/SoraAgent/blob/main/docs/protocol/v2.md): every file is uploaded with
 `media.upload` (base64, standard alphabet) and then referenced by id from `chat.send`. Photos,
 voice notes, audio, video and arbitrary files are all the same frame.
 
@@ -287,13 +280,13 @@ Settings → Updates checks the manifest at the endpoint in `tauri.conf.json`
 Update packages are signed with the Tauri updater key; the private key never lives in
 the repository. Release notes are in [CHANGELOG.md](CHANGELOG.md). The tag workflow builds macOS (universal), Linux, and Windows assets,
 notarizes macOS when the Apple secrets are present, signs Windows when the Authenticode
-secrets are present, and uploads `latest.json`. v0.2.7 was published without Apple
+secrets are present, and uploads `latest.json`. v0.3.0 was published without Apple
 notarization or Windows Authenticode, so those installers are unsigned; the updater
 packages are signed. See [`docs/release.md`](docs/release.md).
 
 ## Not done yet
 
-- macOS notarization and Windows Authenticode are not configured yet. The v0.2.7
+- macOS notarization and Windows Authenticode are not configured yet. The v0.3.0
   installers are unsigned; Gatekeeper and SmartScreen will warn on first launch — see
   [`docs/release.md`](docs/release.md).
 - A signed follow-up release is planned once the Apple and Windows certificates are

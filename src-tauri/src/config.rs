@@ -43,9 +43,6 @@ pub struct Profile {
     pub token: Option<String>,
     #[serde(default)]
     pub auto_connect: Option<bool>,
-    /// Wire protocol preference: "auto" (negotiate), "v2", or "v1".
-    #[serde(default)]
-    pub protocol: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

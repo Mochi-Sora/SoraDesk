@@ -1,8 +1,7 @@
 // Sora Protocol v2 adaptation for the SoraDesk client.
 //
-// The views and connection state machine are written against the frozen v1
-// frame shapes. This module translates between those shapes and v2 so a profile
-// can opt into v2 without rewriting every view.
+// The views and connection state machine use internal frame shapes. This module
+// translates between those shapes and the v2 envelope.
 
 import type {
   EventFrame,
@@ -12,8 +11,6 @@ import type {
   RequestFrame,
   ResponseFrame,
 } from "./protocol";
-
-export type ProtocolMode = "auto" | "v1" | "v2";
 
 const REQUEST_TYPES: Partial<Record<string, string>> = {
   hello: "core.hello",
@@ -75,15 +72,9 @@ const V2_CAPABILITIES = [
   "media.fetch",
 ];
 
-/** Resolve the wire protocol for a profile. Auto uses Sora Protocol v2. */
-export function resolveProtocol(value: ProtocolMode | null | undefined): "v1" | "v2" {
-  return value === "v1" ? "v1" : "v2";
-}
-
-/** Translate a v1 request frame into the v2 envelope. */
+/** Translate an internal request frame into the v2 envelope. */
 export function toV2Request(frame: RequestFrame): Record<string, unknown> {
   const params: Record<string, unknown> = { ...frame };
-  delete params.v;
   delete params.id;
   delete params.type;
 
@@ -118,7 +109,7 @@ export function fromV2Frame(value: unknown): ResponseFrame | EventFrame | null {
     const type = typeof raw.type === "string" ? raw.type : "";
     const mapped = EVENT_TYPES[type];
     if (!mapped) return null;
-    return { v: 1, type: mapped, event: raw.event as Record<string, unknown> };
+    return { type: mapped, event: raw.event as Record<string, unknown> };
   }
 
   if (typeof raw.ok !== "boolean") return null;
@@ -127,9 +118,9 @@ export function fromV2Frame(value: unknown): ResponseFrame | EventFrame | null {
   if (raw.ok) {
     const result = raw.result;
     if (isHelloResult(result)) {
-      return { v: 1, id, ok: true, result: translateHello(result) };
+      return { id, ok: true, result: translateHello(result) };
     }
-    return { v: 1, id, ok: true, result };
+    return { id, ok: true, result };
   }
 
   const rawError =
@@ -144,7 +135,7 @@ export function fromV2Frame(value: unknown): ResponseFrame | EventFrame | null {
   if (typeof rawError.details === "object" && rawError.details !== null) {
     error.details = rawError.details as Record<string, unknown>;
   }
-  return { v: 1, id, ok: false, error };
+  return { id, ok: false, error };
 }
 
 function isHelloResult(value: unknown): value is Record<string, unknown> {

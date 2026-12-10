@@ -1,8 +1,7 @@
 # SoraDesk bridge
 
 A local WebSocket bridge that exposes a **SoraAgent** runtime to the SoraDesk
-Tauri client using Sora Protocol v2, with the frozen v1 contract still available
-through the same socket.
+Tauri client using Sora Protocol v2 only.
 
 The bridge is a thin adapter, not a second agent: it builds SoraAgent's own
 provider, tools, memory, identity, calendar, sessions, and `ChatHandler`, then
@@ -11,24 +10,18 @@ events and one authoritative `message` per segment. Streaming is enabled by
 default; when it is disabled or the provider cannot stream, the bridge sends a
 single complete `message` event instead.
 
-## Protocol versions
+## Protocol
 
-One listener serves both wire versions. The bridge reads the first frame: a
-frame with `"v": 2` opens a v2 connection handled by
-`sora_agent.protocol.v2.ProtocolServer`; anything else stays on the v1 path
-described in [`../docs/protocol.md`](../docs/protocol.md). The two share
-`DeviceLedger` for pairing and revocable tokens, and the same `_EventSink`
-abstraction drives events for both.
+The bridge speaks Sora Protocol v2 through
+`sora_agent.protocol.v2.ProtocolServer`. Pairing and revocable tokens use the
+bridge's `DeviceLedger`, and events are delivered to `events.subscribe`
+subscribers. The v1 wire path was removed with SoraAgent 0.4.4; a v1 frame is
+rejected with `core.protocol_mismatch` and close code 4400.
 
-| Version | Status | Removed |
-| --- | --- | --- |
-| v2 (Sora Protocol v2) | Default; `auto` profiles use it | — |
-| v1 | Frozen compatibility shim, deprecated in SoraAgent 0.4.3 | SoraAgent 0.5.0 |
-
-Tests: `tests/smoke.py` covers v1 end to end; `tests/v2_smoke.py` covers the v2
-handshake, chat, sessions, media, read-only views, pairing, and a live
-SoraAvatar-style observer on a real `websockets` client. The client translation is
-covered by [`../dev/v2-smoke.mjs`](../dev/v2-smoke.mjs).
+Tests: `tests/v2_smoke.py` covers the handshake, chat, sessions, media,
+read-only views, pairing, and a live SoraAvatar-style observer on a real
+`websockets` client. The client translation is covered by
+[`../dev/v2-smoke.mjs`](../dev/v2-smoke.mjs).
 
 ## Observers and plugins
 
@@ -36,7 +29,7 @@ The bridge declares the `chat` and `sessions` topics and publishes every turn in
 the v2 event hub, so any paired client with the `observe` scope can subscribe with
 `events.subscribe` and follow activity without owning a session. The
 `soraavatar` product is capped to `observe`; the owning client is excluded from
-its own fan-out. The v1 observer extension remains for the frozen contract.
+its own fan-out.
 
 Plugins are a SoraAgent core feature (`plugins.*`); this bridge does not host any
 by default. A plugin-provided namespace (for example `office.*`) appears only

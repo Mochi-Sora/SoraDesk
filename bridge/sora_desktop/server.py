@@ -6,7 +6,6 @@ import asyncio
 import base64
 import functools
 import ipaddress
-import json
 import logging
 import os
 import signal
@@ -20,32 +19,8 @@ from dataclasses import dataclass
 from typing import Any
 
 from sora_agent import __version__ as SORA_VERSION
-from sora_agent.delegation import DelegationError
 from sora_agent.files import Attachment
-from sora_agent.protocol import (
-    CLOSE_HELLO_TIMEOUT,
-    CLOSE_PROTOCOL_ERROR,
-    CLOSE_UNAUTHORIZED,
-    ERROR_BAD_REQUEST,
-    ERROR_BUSY,
-    ERROR_INTERNAL,
-    ERROR_NO_APPROVAL,
-    ERROR_NO_ATTACHMENT,
-    ERROR_NO_SESSION,
-    ERROR_NO_TURN,
-    ERROR_NOT_PAIRED,
-    ERROR_PROTOCOL_MISMATCH,
-    ERROR_UNAUTHORIZED,
-    ERROR_UNSUPPORTED,
-    PROTOCOL_VERSION,
-    RequestFrame,
-    clamp_int,
-    encode_frame,
-    error_response,
-    event_frame,
-    ok_response,
-    parse_request,
-)
+from sora_agent.protocol import clamp_int
 from sora_agent.protocol.v2 import (
     ERROR_UNAUTHORIZED as V2_ERROR_UNAUTHORIZED,
 )
@@ -63,6 +38,7 @@ from sora_agent.protocol.v2 import (
     ProtocolServer,
     ServerInfo,
     TokenStore,
+    encode_frame,
 )
 from sora_agent.protocol.v2 import (
     Session as V2Session,
@@ -79,6 +55,17 @@ from .config import (
     write_run_state,
 )
 from .devices import DeviceLedger
+from .errors import (
+    CLOSE_HELLO_TIMEOUT,
+    CLOSE_UNAUTHORIZED,
+    ERROR_BAD_REQUEST,
+    ERROR_BUSY,
+    ERROR_INTERNAL,
+    ERROR_NO_APPROVAL,
+    ERROR_NO_ATTACHMENT,
+    ERROR_NO_SESSION,
+    ERROR_NO_TURN,
+)
 from .media import UploadError
 from .media import public as public_attachment
 from .runtime import DesktopRuntime, TurnOutcome
@@ -249,18 +236,6 @@ class _EventSink:
         raise NotImplementedError
 
 
-class _V1EventSink(_EventSink):
-    def __init__(self, bridge: Bridge, client: Client) -> None:
-        self.bridge = bridge
-        self.client = client
-
-    def emit(self, event_type: str, payload: dict[str, Any]) -> None:
-        self.bridge._emit_turn_event(self.client, event_type, payload)
-
-    def session_updated(self, payload: dict[str, Any]) -> None:
-        self.client.enqueue(event_frame("session.updated", payload))
-
-
 class _V2EventSink(_EventSink):
     def __init__(self, bridge: Bridge, conn: V2Connection) -> None:
         self.bridge = bridge
@@ -283,15 +258,6 @@ class Client:
         self.outbox: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
         self.connected = True
         self.hello_ok = False
-        self.first_frame = True
-        self.paired = False
-        self.trusted = False
-        self.device_token: str | None = None
-        self.pending_token: str | None = None
-        self.approval_sent = False
-        self.denial_sent = False
-        self.client_name = ""
-        self.subscriber = False
 
     @property
     def writer(self) -> asyncio.Task[None]:
@@ -303,16 +269,6 @@ class Client:
     def enqueue(self, frame: dict[str, Any]) -> None:
         if self.connected:
             self.outbox.put_nowait(frame)
-
-    def thread_emit(self, event_type: str, payload: dict[str, Any]) -> None:
-        if not self.connected:
-            return
-        frame = event_frame(event_type, payload)
-        try:
-            self.loop.call_soon_threadsafe(self.enqueue, frame)
-        except RuntimeError:
-            # The loop closed between the check and the call: the turn is over.
-            pass
 
     async def close(self, code: int = 1000, reason: str = "", *, flush: bool = True) -> None:
         if not self.connected:
@@ -368,7 +324,6 @@ class Bridge:
             thread_name_prefix="soradsk-turn",
         )
         self._clients: set[Client] = set()
-        self._subscribers: set[Client] = set()
         self._active_turns: dict[str, str] = {}
         self._v2_connections: set[V2Connection] = set()
         self._v2_by_session: dict[V2Session, V2Connection] = {}
@@ -483,55 +438,24 @@ class Bridge:
         self._clients.add(client)
         log.info("connection from %s", remote)
         deadline = asyncio.get_running_loop().time() + HELLO_TIMEOUT_S
-        v2_conn: V2Connection | None = None
+        conn = self._new_v2_connection(client)
         try:
             while True:
                 raw = await self._recv(websocket, client, deadline)
                 if raw is None:
                     return
-                if v2_conn is None and _frame_version(raw) == 2:
-                    v2_conn = self._new_v2_connection(client)
-                if v2_conn is not None:
-                    await self._handle_v2(v2_conn, raw)
-                    if v2_conn.session.close_code is not None or not client.connected:
-                        return
-                    continue
-                frame = parse_request(raw)
-                if frame is None:
-                    client.enqueue(
-                        error_response("", ERROR_BAD_REQUEST, "expected a JSON request frame")
-                    )
-                    continue
-                if client.first_frame:
-                    client.first_frame = False
-                    if not _compatible(frame.version):
-                        client.enqueue(
-                            error_response(
-                                frame.id,
-                                ERROR_PROTOCOL_MISMATCH,
-                                f"this bridge speaks protocol v{PROTOCOL_VERSION}",
-                            )
-                        )
-                        await asyncio.sleep(0)
-                        await client.close(CLOSE_PROTOCOL_ERROR, "protocol mismatch")
-                        return
-                    log.debug(
-                        "v1 connection accepted (deprecated; removed in SoraAgent 0.5.0)"
-                    )
-                await self._dispatch(client, frame)
+                await self._handle_v2(conn, raw)
+                if conn.session.close_code is not None or not client.connected:
+                    return
         except (ConnectionClosed, asyncio.CancelledError):
             pass
         finally:
             self._clients.discard(client)
-            self._subscribers.discard(client)
-            if v2_conn is not None:
-                self._v2_connections.discard(v2_conn)
-                self._v2_by_session.pop(v2_conn.session, None)
-                self._v2_server.close_session(v2_conn.session)
-                if v2_conn.device_token:
-                    self.runtime.uploads.release(v2_conn.device_token)
-            if client.device_token:
-                self.runtime.uploads.release(client.device_token)
+            self._v2_connections.discard(conn)
+            self._v2_by_session.pop(conn.session, None)
+            self._v2_server.close_session(conn.session)
+            if conn.device_token:
+                self.runtime.uploads.release(conn.device_token)
             await client.close()
             await client.wait_closed()
             log.info("connection from %s closed", remote)
@@ -572,130 +496,6 @@ class Bridge:
             return None
         return raw
 
-    async def _dispatch(self, client: Client, frame: RequestFrame) -> None:
-        if frame.type == "ping":
-            client.enqueue(
-                ok_response(
-                    frame.id,
-                    {
-                        "ts": frame.body.get("ts", _now_ms()),
-                        "server_time": _now_ms(),
-                    },
-                )
-            )
-            return
-        if frame.type == "hello":
-            await self._hello(client, frame)
-            return
-        if not client.paired:
-            client.enqueue(
-                error_response(frame.id, ERROR_NOT_PAIRED, "pair this device first")
-            )
-            return
-        try:
-            outcome = await self._serve_request(client, frame)
-        except BridgeError as exc:
-            client.enqueue(error_response(frame.id, exc.code, exc.message, exc.details))
-            return
-        except DelegationError as exc:
-            client.enqueue(error_response(frame.id, ERROR_BAD_REQUEST, str(exc)))
-            return
-        except Exception as exc:
-            log.exception("request %s failed", frame.type)
-            client.enqueue(
-                error_response(frame.id, ERROR_INTERNAL, f"{type(exc).__name__}: {exc}")
-            )
-            return
-        client.enqueue(ok_response(frame.id, outcome.result))
-        if outcome.after is not None:
-            outcome.after()
-
-    # -- pairing ---------------------------------------------------------------
-
-    async def _hello(self, client: Client, frame: RequestFrame) -> None:
-        client.hello_ok = True
-        provided = frame.body.get("device_token")
-        token = provided.strip() if isinstance(provided, str) and provided.strip() else None
-        info = frame.body.get("client")
-        if isinstance(info, dict):
-            name = info.get("name")
-            version = info.get("version")
-            if isinstance(name, str):
-                client.client_name = name.strip()[:120]
-            if isinstance(version, str) and version.strip():
-                client.client_name = (
-                    f"{client.client_name} {version.strip()}"[:120]
-                    if client.client_name
-                    else version.strip()[:120]
-                )
-        client.trusted = self._trusted(client.remote)
-        reason: str | None = None
-        pairing: dict[str, Any] | None = None
-
-        if client.trusted:
-            if token and self.ledger.is_approved(token) and not self.ledger.is_revoked(token):
-                device = token
-            else:
-                device = f"local-{uuid.uuid4().hex[:20]}"
-                self.ledger.approve_token(device, client.client_name or "loopback")
-            self.ledger.touch(device)
-            client.paired = True
-            client.device_token = device
-            client.pending_token = None
-            client.approval_sent = False
-            client.denial_sent = False
-        elif token and self.ledger.is_approved(token):
-            self.ledger.touch(token)
-            client.paired = True
-            client.device_token = token
-            client.pending_token = None
-            client.approval_sent = False
-            client.denial_sent = False
-        else:
-            client.paired = False
-            if token and self.ledger.is_revoked(token):
-                reason = "revoked"
-            elif token and self.ledger.code_for_token(token) is not None:
-                reason = "pending"
-            elif token:
-                reason = "unknown"
-            else:
-                reason = "missing"
-            if token is None or not self.ledger.is_known(token) or reason == "revoked":
-                token = f"dev-{uuid.uuid4().hex[:24]}"
-            pending = self.ledger.code_for_token(token)
-            if pending is None:
-                code, expires = self.ledger.issue_code(token)
-            else:
-                code, expires = pending.code, pending.expires_at
-            client.pending_token = token
-            client.device_token = None
-            client.approval_sent = False
-            client.denial_sent = False
-            pairing = {"code": code, "expires_at": int(expires * 1000)}
-
-        client.enqueue(
-            ok_response(
-                frame.id,
-                {
-                    "protocol": PROTOCOL_VERSION,
-                    "paired": client.paired,
-                    "device_token": client.device_token,
-                    "pairing": pairing,
-                    "gateway": {
-                        "version": self.runtime.version,
-                        "started_at": self.runtime.started_at,
-                    },
-                    "bridge_version": __version__,
-                    "reason": None if client.paired else reason,
-                    "limits": self.runtime.limits(),
-                    "features": self.runtime.features,
-                },
-            )
-        )
-        if client.paired:
-            log.info("device %s paired from %s", _token_prefix(client.device_token), client.remote)
-
     def _trusted(self, remote: str) -> bool:
         if not self.config.trust_localhost:
             return False
@@ -712,40 +512,6 @@ class Bridge:
         while True:
             try:
                 await asyncio.sleep(PAIRING_POLL_S)
-                for client in list(self._clients):
-                    if not client.paired and client.pending_token:
-                        token = client.pending_token
-                        if self.ledger.is_approved(token):
-                            if not client.approval_sent:
-                                client.approval_sent = True
-                                client.enqueue(
-                                    event_frame(
-                                        "pairing.approved", {"device_token": token}
-                                    )
-                                )
-                        elif (
-                            self.ledger.code_for_token(token) is None
-                            and not client.denial_sent
-                        ):
-                            client.denial_sent = True
-                            client.enqueue(
-                                event_frame(
-                                    "pairing.denied", {"reason": "denied or expired"}
-                                )
-                            )
-                    elif (
-                        client.paired
-                        and client.device_token
-                        and self.ledger.is_revoked(client.device_token)
-                    ):
-                        client.enqueue(
-                            error_response(
-                                "", ERROR_UNAUTHORIZED, "this device token was revoked"
-                            )
-                        )
-                        await client.close(CLOSE_UNAUTHORIZED, "revoked")
-                        self._clients.discard(client)
-                        self._subscribers.discard(client)
                 for conn in list(self._v2_connections):
                     session = conn.session
                     if not session.authenticated and session.pending_code:
@@ -777,100 +543,6 @@ class Bridge:
                 log.exception("pairing watcher failed")
 
     # -- requests --------------------------------------------------------------
-
-    async def _serve_request(self, client: Client, frame: RequestFrame) -> RequestOutcome:
-        loop = asyncio.get_running_loop()
-        params = frame.body
-        if frame.type == "chat.send":
-            return self._chat_send(
-                client.device_token or "", params, _V1EventSink(self, client)
-            )
-        if frame.type == "events.subscribe":
-            return self._subscribe(client)
-        if frame.type == "events.unsubscribe":
-            return self._unsubscribe(client)
-        if frame.type == "turn.interrupt":
-            return self._interrupt(params)
-        if frame.type == "media.upload":
-            return await loop.run_in_executor(
-                self.executor,
-                functools.partial(self._upload, client.device_token or "", params),
-            )
-        if frame.type == "media.fetch":
-            return await loop.run_in_executor(
-                self.executor, functools.partial(self._fetch, params)
-            )
-        if frame.type == "sessions.list":
-            limit = clamp_int(params.get("limit"), 50, 1, 200)
-            cursor = params.get("cursor")
-            result = await loop.run_in_executor(
-                self.executor,
-                functools.partial(
-                    self.runtime.catalog.list,
-                    limit=limit,
-                    cursor=cursor if isinstance(cursor, str) else None,
-                ),
-            )
-            return RequestOutcome(result)
-        if frame.type == "sessions.history":
-            session_id = _require_string(params, "session_id")
-            limit = clamp_int(params.get("limit"), 100, 1, 500)
-            before = params.get("before")
-            result = await loop.run_in_executor(
-                self.executor,
-                functools.partial(
-                    self.runtime.catalog.history,
-                    session_id,
-                    limit=limit,
-                    before=before if isinstance(before, str) else None,
-                ),
-            )
-            if result is None:
-                raise BridgeError(ERROR_NO_SESSION, f"unknown session {session_id}")
-            return RequestOutcome(result)
-        if frame.type == "memory.stats":
-            result = await loop.run_in_executor(self.executor, self.runtime.memory_stats)
-            return RequestOutcome(result)
-        if frame.type == "specialists.list":
-            result = await loop.run_in_executor(
-                self.executor, self.runtime.specialists_list
-            )
-            return RequestOutcome(result)
-        if frame.type == "specialists.set_status":
-            agent_id = _require_string(params, "id")
-            status = _require_string(params, "status")
-            result = await loop.run_in_executor(
-                self.executor,
-                functools.partial(
-                    self.runtime.specialist_set_status, agent_id, status
-                ),
-            )
-            return RequestOutcome(result)
-        if frame.type == "specialists.delete":
-            agent_id = _require_string(params, "id")
-            result = await loop.run_in_executor(
-                self.executor,
-                functools.partial(self.runtime.specialist_delete, agent_id),
-            )
-            return RequestOutcome(result)
-        if frame.type == "specialists.promote":
-            agent_id = _require_string(params, "id")
-            result = await loop.run_in_executor(
-                self.executor,
-                functools.partial(self.runtime.specialist_promote, agent_id),
-            )
-            return RequestOutcome(result)
-        if frame.type == "calendar.list":
-            limit = clamp_int(params.get("limit"), 200, 1, 500)
-            result = await loop.run_in_executor(
-                self.executor, functools.partial(self.runtime.calendar_list, limit)
-            )
-            return RequestOutcome(result)
-        if frame.type == "framework.update":
-            return self._framework_update()
-        if frame.type in {"approve", "deny"}:
-            return self._resolve_approval(frame.type == "approve", params)
-        raise BridgeError(ERROR_UNSUPPORTED, f"unknown request type: {frame.type}")
 
     def _framework_update(self) -> RequestOutcome:
         """Start `sora-desktop update` and let it restart this bridge.
@@ -1250,59 +922,6 @@ class Bridge:
             )
         return RequestOutcome({"approval_id": approval_id, "approved": approved})
 
-    def _subscribe(self, client: Client) -> RequestOutcome:
-        """Let a trusted local observer receive turn events from every client.
-
-        SoraAvatar uses this to mirror agent activity without owning a chat
-        session.  It is deliberately limited to loopback clients: a paired
-        remote device must not gain visibility into unrelated conversations.
-        """
-        if not client.trusted:
-            raise BridgeError(
-                ERROR_UNAUTHORIZED,
-                "event observation is limited to trusted loopback clients",
-            )
-        self._subscribers.add(client)
-        client.subscriber = True
-        log.info(
-            "client %s observing turn events",
-            _token_prefix(client.device_token),
-        )
-        return RequestOutcome({"subscribed": True})
-
-    def _unsubscribe(self, client: Client) -> RequestOutcome:
-        self._subscribers.discard(client)
-        client.subscriber = False
-        return RequestOutcome({"subscribed": False})
-
-    def _emit_turn_event(
-        self, source: Client, event_type: str, payload: dict[str, Any]
-    ) -> None:
-        """Queue a turn event for the source and every local observer.
-
-        Turn workers call this from another thread, so all subscriber
-        bookkeeping is deferred to the event loop.
-        """
-        loop = self._loop
-        if loop is None or loop.is_closed():
-            return
-        frame = event_frame(event_type, payload)
-        loop.call_soon_threadsafe(self._fan_out, source, frame)
-        mapped = _v2_event_name(event_type)
-        loop.call_soon_threadsafe(
-            self._publish_v2_event,
-            _v2_topic(mapped),
-            mapped,
-            payload,
-            None,
-        )
-
-    def _fan_out(self, source: Client, frame: dict[str, Any]) -> None:
-        source.enqueue(frame)
-        for subscriber in list(self._subscribers):
-            if subscriber is not source:
-                subscriber.enqueue(frame)
-
     def _emit_v2_event(
         self, conn: V2Connection, event_type: str, payload: dict[str, Any]
     ) -> None:
@@ -1310,8 +929,6 @@ class Bridge:
         if loop is None or loop.is_closed():
             return
         loop.call_soon_threadsafe(self._deliver_v2_event, conn, event_type, payload)
-        frame = event_frame(event_type, payload)
-        loop.call_soon_threadsafe(self._enqueue_subscribers, frame)
         mapped = _v2_event_name(event_type)
         loop.call_soon_threadsafe(
             self._publish_v2_event,
@@ -1348,10 +965,6 @@ class Bridge:
             conn = self._v2_by_session.get(session)
             if conn is not None:
                 conn.flush()
-
-    def _enqueue_subscribers(self, frame: dict[str, Any]) -> None:
-        for subscriber in list(self._subscribers):
-            subscriber.enqueue(frame)
 
     def _upload(self, device_token: str, params: dict[str, Any]) -> RequestOutcome:
         name = params.get("name")
@@ -1459,26 +1072,12 @@ def _require_string(params: dict[str, Any], name: str) -> str:
     return value.strip()
 
 
-def _compatible(version: object) -> bool:
-    return version == PROTOCOL_VERSION
-
-
 def _v2_event_name(event_type: str) -> str:
     return V2_EVENT_TYPES.get(event_type, f"chat.{event_type}")
 
 
 def _v2_topic(event_type: str) -> str:
     return "sessions" if event_type.startswith("sessions.") else "chat"
-
-
-def _frame_version(raw: str) -> object:
-    try:
-        data = json.loads(raw)
-    except json.JSONDecodeError:
-        return None
-    if not isinstance(data, dict):
-        return None
-    return data.get("v")
 
 
 def _peer_ip(websocket: ServerConnection) -> str:

@@ -8,15 +8,8 @@ import type { GatewayState } from "../connection/gateway";
 import { isTauri, type ConnectionMode, type Profile } from "../connection/profiles";
 import { errorText, formatTimestamp, truncate } from "../format";
 import { APP_VERSION } from "../protocol";
-import type { ProtocolMode } from "../protocolV2";
 
 const MODES: ConnectionMode[] = ["local", "ssh", "ip"];
-
-const PROTOCOLS: { value: ProtocolMode; label: string }[] = [
-  { value: "auto", label: "Auto (Sora Protocol v2)" },
-  { value: "v2", label: "Sora Protocol v2" },
-  { value: "v1", label: "v1 (frozen, deprecated; removed in SoraAgent 0.5.0)" },
-];
 
 function modeBadge(mode: ConnectionMode): HTMLElement {
   return el("span", `badge mode-${mode}`, mode);
@@ -146,19 +139,6 @@ export const settingsView: ViewModule = {
     autoInput.type = "checkbox";
     autoField.append(autoInput, el("span", undefined, "Connect automatically on launch"));
 
-    const protocolField = el("div", "field");
-    protocolField.append(el("label", undefined, "Protocol"));
-    const protocolSelect = el("select");
-    for (const protocol of PROTOCOLS) {
-      const option = el("option", undefined, protocol.label);
-      option.value = protocol.value;
-      protocolSelect.append(option);
-    }
-    protocolField.append(
-      protocolSelect,
-      el("span", "field-hint", "v2 is the default Sora Protocol; choose v1 only for older bridges."),
-    );
-
     const formError = el("p", "form-error hidden");
 
     const buttonRow = el("div", "btn-row");
@@ -173,7 +153,6 @@ export const settingsView: ViewModule = {
       modeField,
       sshBlock,
       ipBlock,
-      protocolField,
       autoField,
       formError,
       buttonRow,
@@ -201,7 +180,6 @@ export const settingsView: ViewModule = {
       sshKeyInput.value = source.sshKey ?? "";
       sshRemoteInput.value = source.sshRemotePort ? String(source.sshRemotePort) : "18791";
       ipInput.value = source.url ?? "";
-      protocolSelect.value = source.protocol ?? "auto";
       autoInput.checked = source.autoConnect ?? false;
       formError.classList.add("hidden");
       form.classList.remove("hidden");
@@ -238,7 +216,6 @@ export const settingsView: ViewModule = {
           sshRemotePort: mode === "ssh" ? numberOrNull(sshRemoteInput.value) : null,
           url: mode === "ip" ? ipInput.value.trim() || null : null,
           token: editing?.token ?? null,
-          protocol: (protocolSelect.value as ProtocolMode) || "auto",
           autoConnect: autoInput.checked,
         };
         if (mode === "ssh" && !profile.sshHost) {
@@ -506,15 +483,15 @@ export const settingsView: ViewModule = {
       devPanel.classList.remove("hidden");
       const note = el("p", "notice");
       note.append(
-        "Browser dev backend: the UI talks straight to ",
+        "Browser dev backend: the UI talks straight to the local bridge at ",
         el("code", undefined, "ws://127.0.0.1:<port>"),
-        ". Run ",
-        el("code", undefined, "npm run mock"),
-        " in another terminal.",
+        ". Start it with ",
+        el("code", undefined, "sora-desktop start"),
+        ".",
       );
       devPanel.append(note);
       const portField = el("div", "field");
-      portField.append(el("label", undefined, "Mock bridge port"));
+      portField.append(el("label", undefined, "Bridge port"));
       const portInput = el("input");
       portInput.type = "number";
       portInput.min = "1";
@@ -676,7 +653,7 @@ export const settingsView: ViewModule = {
       aboutList.append(el("dt", undefined, "SoraDesk"), el("dd", undefined, APP_VERSION));
       aboutList.append(
         el("dt", undefined, "Protocol"),
-        el("dd", undefined, "Sora Protocol v2 (v1 compatible) - docs/protocol.md"),
+        el("dd", undefined, "Sora Protocol v2 - docs/protocol.md"),
       );
       aboutList.append(
         el("dt", undefined, "Licence"),

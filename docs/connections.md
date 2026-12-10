@@ -1,13 +1,11 @@
 # Connection modes — local, SSH, direct IP
 
-The app has one protocol family — Sora Protocol v2
-([`protocol.md`](./protocol.md) documents the frozen v1 that the bridge still shims) — and
-exactly one client implementation. A *connection mode* only decides **how a reachable
-`ws://` URL is obtained**. Nothing above that boundary ever branches on the mode.
+The app has one protocol — Sora Protocol v2 — and exactly one client
+implementation. A *connection mode* only decides **how a reachable `ws://` URL is
+obtained**. Nothing above that boundary ever branches on the mode.
 
-A profile's **Protocol** setting (`auto`, `v2`, or `v1`) is independent of its mode: the
-same local, SSH, or direct-IP transport can carry either wire version. The bridge decides
-per connection by looking at the first frame's `v` (`2` → Sora Protocol v2, otherwise v1).
+Every profile uses v2; there is no per-profile protocol setting and no v1 wire
+path. See [`protocol.md`](./protocol.md) for the canonical specification link.
 
 ## The three modes
 

@@ -1,9 +1,8 @@
-// Protocol v1 — mirrors docs/protocol.md. This module is the single place where frame
-// shapes live; both transports and every view go through it.
+// Internal UI frame shapes. The wire protocol is Sora Protocol v2; protocolV2.ts
+// translates between these shapes and the v2 envelope. Both transports and every
+// view go through this module.
 
-export const PROTOCOL_VERSION = 1;
-
-export const APP_VERSION = "0.2.7";
+export const APP_VERSION = "0.3.0";
 
 export type RequestType =
   | "hello"
@@ -39,7 +38,6 @@ export type EventType =
   | "session.updated";
 
 export interface RequestFrame {
-  v: number;
   id: string;
   type: RequestType;
   [key: string]: unknown;
@@ -52,7 +50,6 @@ export interface ProtocolError {
 }
 
 export interface ResponseFrame {
-  v: number;
   id: string;
   ok: boolean;
   result?: unknown;
@@ -60,7 +57,6 @@ export interface ResponseFrame {
 }
 
 export interface EventFrame {
-  v: number;
   type: string;
   event: Record<string, unknown>;
 }
@@ -76,7 +72,7 @@ export function makeRequest(
   type: RequestType,
   params: Record<string, unknown> = {},
 ): RequestFrame {
-  return { v: PROTOCOL_VERSION, id: makeId(), type, ...params };
+  return { id: makeId(), type, ...params };
 }
 
 export function isResponse(value: unknown): value is ResponseFrame {
