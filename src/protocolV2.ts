@@ -75,9 +75,9 @@ const V2_CAPABILITIES = [
   "media.fetch",
 ];
 
-/** Resolve the wire protocol for a profile. Auto stays on v1 until Phase 5. */
+/** Resolve the wire protocol for a profile. Auto uses Sora Protocol v2. */
 export function resolveProtocol(value: ProtocolMode | null | undefined): "v1" | "v2" {
-  return value === "v2" ? "v2" : "v1";
+  return value === "v1" ? "v1" : "v2";
 }
 
 /** Translate a v1 request frame into the v2 envelope. */

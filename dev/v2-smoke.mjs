@@ -122,9 +122,10 @@ let child = null;
 let socket = null;
 
 try {
-  check("auto resolves to v1 until negotiation lands", resolveProtocol("auto") === "v1");
-  check("null resolves to v1", resolveProtocol(null) === "v1");
+  check("auto resolves to v2", resolveProtocol("auto") === "v2");
+  check("null resolves to v2", resolveProtocol(null) === "v2");
   check("v2 resolves to v2", resolveProtocol("v2") === "v2");
+  check("v1 stays v1", resolveProtocol("v1") === "v1");
   check(
     "untranslatable events are dropped",
     fromV2Frame({ v: 2, type: "core.unknown", event: {} }) === null,

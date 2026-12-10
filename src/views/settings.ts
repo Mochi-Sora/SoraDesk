@@ -13,9 +13,9 @@ import type { ProtocolMode } from "../protocolV2";
 const MODES: ConnectionMode[] = ["local", "ssh", "ip"];
 
 const PROTOCOLS: { value: ProtocolMode; label: string }[] = [
-  { value: "auto", label: "Auto (negotiate; currently v1)" },
+  { value: "auto", label: "Auto (Sora Protocol v2)" },
   { value: "v2", label: "Sora Protocol v2" },
-  { value: "v1", label: "v1 (frozen, deprecated at SoraAgent 0.4.3)" },
+  { value: "v1", label: "v1 (frozen, deprecated; removed in SoraAgent 0.5.0)" },
 ];
 
 function modeBadge(mode: ConnectionMode): HTMLElement {
@@ -156,7 +156,7 @@ export const settingsView: ViewModule = {
     }
     protocolField.append(
       protocolSelect,
-      el("span", "field-hint", "v2 is the unified Sora Protocol; v1 remains for older bridges."),
+      el("span", "field-hint", "v2 is the default Sora Protocol; choose v1 only for older bridges."),
     );
 
     const formError = el("p", "form-error hidden");

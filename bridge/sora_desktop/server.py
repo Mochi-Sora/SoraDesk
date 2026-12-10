@@ -515,6 +515,9 @@ class Bridge:
                         await asyncio.sleep(0)
                         await client.close(CLOSE_PROTOCOL_ERROR, "protocol mismatch")
                         return
+                    log.debug(
+                        "v1 connection accepted (deprecated; removed in SoraAgent 0.5.0)"
+                    )
                 await self._dispatch(client, frame)
         except (ConnectionClosed, asyncio.CancelledError):
             pass

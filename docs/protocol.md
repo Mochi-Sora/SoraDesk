@@ -11,8 +11,7 @@
 > alongside this frozen v1 contract. A connection is v2 when its first frame carries
 > `"v": 2`; anything else stays on the v1 path described here. v1 is supported until
 > **SoraAgent 0.4.3**, after which it is removed. In SoraDesk, a profile opts in with
-> **Settings → Protocol** (`auto` still selects v1 until v2 becomes the default in
-> Phase 5).
+> **Settings → Protocol** (`auto` now uses v2; choose `v1` only for older bridges).
 >
 > v2 replaces the v1-only observer extension in §3.5 with general
 > `events.subscribe` topics and the `observe` scope. SoraAvatar uses that path and

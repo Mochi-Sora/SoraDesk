@@ -22,8 +22,8 @@ abstraction drives events for both.
 
 | Version | Status | Removed |
 | --- | --- | --- |
-| v2 (Sora Protocol v2) | Default target; opt-in from SoraDesk Settings → Protocol | — |
-| v1 | Frozen compatibility shim | SoraAgent 0.4.3 |
+| v2 (Sora Protocol v2) | Default; `auto` profiles use it | — |
+| v1 | Frozen compatibility shim, deprecated in SoraAgent 0.4.3 | SoraAgent 0.5.0 |
 
 Tests: `tests/smoke.py` covers v1 end to end; `tests/v2_smoke.py` covers the v2
 handshake, chat, sessions, media, read-only views, pairing, and a live

@@ -2,7 +2,15 @@
 
 All notable changes to SoraDesk are documented here.
 
-## [Unreleased]
+## [0.2.7] - 2026-12-10
+
+### Changed
+
+- **Sora Protocol v2 is now the default.** `auto` profiles speak v2 to the
+  dual-stack bridge; choose `v1` explicitly for older bridges. v1 is deprecated
+  in SoraAgent 0.4.3 and removed in 0.5.0.
+- The Settings protocol hint and About panel reflect the v2 default.
+- App, protocol, Tauri, Cargo, and bridge versions are 0.2.7.
 
 ## [0.2.6] - 2026-12-03
 
