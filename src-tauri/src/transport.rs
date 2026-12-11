@@ -179,7 +179,7 @@ pub async fn gateway_cli(action: String) -> Result<CliOutput, String> {
     };
     let binary = find_sora_desktop_binary().ok_or_else(|| {
         "could not find the `sora-desktop` CLI (checked $SORA_DESKTOP_BIN, ~/.local/bin, \
-         ~/.sora_agent/venv/bin, Homebrew and PATH)"
+         ~/.local/share/sora-agent/venv/bin, ~/.sora_agent/venv/bin, Homebrew and PATH)"
             .to_string()
     })?;
     let output = tokio::process::Command::new(binary)
@@ -211,6 +211,25 @@ fn find_sora_desktop_binary() -> Option<PathBuf> {
     let mut candidates: Vec<PathBuf> = Vec::new();
     if let Some(home) = dirs::home_dir() {
         candidates.push(home.join(".local").join("bin").join("sora-desktop"));
+        // SoraAgent installer venv (XDG data dir).
+        if let Ok(data_home) = std::env::var("XDG_DATA_HOME") {
+            candidates.push(
+                PathBuf::from(data_home)
+                    .join("sora-agent")
+                    .join("venv")
+                    .join("bin")
+                    .join("sora-desktop"),
+            );
+        }
+        candidates.push(
+            home.join(".local")
+                .join("share")
+                .join("sora-agent")
+                .join("venv")
+                .join("bin")
+                .join("sora-desktop"),
+        );
+        // Legacy bridge venv kept for older installs.
         candidates.push(
             home.join(".sora_agent")
                 .join("venv")

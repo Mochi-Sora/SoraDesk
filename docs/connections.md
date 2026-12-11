@@ -37,7 +37,9 @@ sora-desktop logs --tail 80 --no-follow
 ```
 
 The binary is resolved in this order: `$SORA_DESKTOP_BIN`, `~/.local/bin/sora-desktop`,
-`~/.sora_agent/venv/bin/sora-desktop`, `/opt/homebrew/bin/sora-desktop`,
+`$XDG_DATA_HOME/sora-agent/venv/bin/sora-desktop`,
+`~/.local/share/sora-agent/venv/bin/sora-desktop` (the SoraAgent installer venv),
+`~/.sora_agent/venv/bin/sora-desktop` (legacy), `/opt/homebrew/bin/sora-desktop`,
 `/usr/local/bin/sora-desktop`, then `PATH`.
 
 ## SSH mode
