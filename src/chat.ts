@@ -1,7 +1,7 @@
-// Turns protocol chat events into the renderable transcript in the store.
+// Turns Sora Protocol v2 chat events into the renderable transcript in the store.
 //
 // Tools / file edits / progress frames are turn-scoped (they carry no message_id — see
-// docs/protocol.md). They are attached to the last assistant message of their turn; if
+// docs/protocol/v2.md). They are attached to the last assistant message of their turn; if
 // none exists yet they wait in a per-turn buffer and are drained into the next one.
 //
 // One assistant turn renders as exactly one box. The server may split a long answer into

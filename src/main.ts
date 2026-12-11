@@ -369,7 +369,7 @@ const renderChrome = (): void => {
   const live = ["connected", "connecting", "reconnecting"].includes(state.status.state);
   connectBtn.textContent = live ? "Disconnect" : "Connect";
   sidebarFoot.replaceChildren();
-  sidebarFoot.append(el("span", undefined, `protocol v1 · app ${initialState.devMode ? "dev" : "desktop"}`));
+  sidebarFoot.append(el("span", undefined, `Sora Protocol v2 · app ${initialState.devMode ? "dev" : "desktop"}`));
   if (state.paired) sidebarFoot.append(el("span", "badge ok", "paired"));
 };
 
@@ -488,7 +488,7 @@ client.onEvent((frame) => {
   }
 });
 
-// Keepalive: two unanswered pings mean the connection is dead (docs/protocol.md §3).
+// Keepalive: two unanswered pings mean the connection is dead (Sora Protocol v2 §6).
 setInterval(() => {
   if (store.get().status.state !== "connected") return;
   void client.request("ping", { ts: Date.now() }, 10_000).catch(() => undefined);

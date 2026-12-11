@@ -1,5 +1,5 @@
 // Composer media: classify local files, read them as base64, upload them over the
-// frozen protocol (docs/protocol.md §3.1), and capture voice notes.
+// Sora Protocol v2 media (§14), and capture voice notes.
 //
 // Everything here runs in the webview: the Tauri window and the dev browser both
 // expose File and MediaRecorder, so no Rust command is involved.

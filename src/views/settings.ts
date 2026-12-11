@@ -653,7 +653,7 @@ export const settingsView: ViewModule = {
       aboutList.append(el("dt", undefined, "SoraDesk"), el("dd", undefined, APP_VERSION));
       aboutList.append(
         el("dt", undefined, "Protocol"),
-        el("dd", undefined, "Sora Protocol v2 - docs/protocol.md"),
+        el("dd", undefined, "Sora Protocol v2.0 (docs/protocol.md)"),
       );
       aboutList.append(
         el("dt", undefined, "Licence"),
