@@ -115,6 +115,9 @@ notarization, updater artifacts, and the tag workflow are covered in
 
 ### Real SoraAgent backend
 
+The bridge requires **Python 3.11 or newer**; use the same virtual environment for
+SoraAgent and `bridge/`.
+
 ```bash
 # SoraAgent and the bridge share one Python environment.
 cd ../SoraAgent
