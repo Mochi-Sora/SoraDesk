@@ -7,7 +7,7 @@ name = "sora-desktop"
 version = "0.3.0"
 description = "Local desktop bridge between SoraDesk and SoraAgent"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = { text = "AGPL-3.0-only" }
 dependencies = [
   # SoraAgent is expected to be installed in the same environment (the bridge
