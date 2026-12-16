@@ -1,17 +1,83 @@
 # Releasing SoraDesk
 
-SoraDesk ships as a Tauri v2 desktop bundle. Tagged builds are produced by
-[`.github/workflows/release.yml`](../.github/workflows/release.yml); the in-app
-**Settings → Updates** button reads the updater manifest from GitHub Releases.
+SoraDesk ships as a Tauri v2 desktop bundle and iOS/Android mobile apps. Tagged
+builds are produced by [`.github/workflows/release.yml`](../.github/workflows/release.yml);
+the in-app **Settings → Updates** button reads the desktop updater manifest from
+GitHub Releases, while mobile updates are delivered through the App Store and Google
+Play.
 
 ## Release status
 
-v0.3.0 is published. The updater key is configured as
+v0.3.1 is published. The updater key is configured as
 `TAURI_SIGNING_PRIVATE_KEY`, so every release produces signed updater artifacts.
 Apple notarization and Windows Authenticode secrets are not configured yet; the
-v0.3.0 macOS and Windows installers are unsigned. Gatekeeper and SmartScreen will
+v0.3.1 macOS and Windows installers are unsigned. Gatekeeper and SmartScreen will
 warn on first launch. A signed follow-up release will be cut once the certificates
 are available.
+
+## Mobile builds and releases
+
+The generated mobile projects are tracked under `src-tauri/gen/apple` (XcodeGen +
+CocoaPods) and `src-tauri/gen/android` (Gradle). Local debug builds:
+
+```sh
+# iOS Simulator (unsigned debug build)
+npm run tauri -- ios build --debug --target aarch64-sim --no-sign --ci
+
+# Android debug APK
+ANDROID_HOME=/path/to/android-sdk \
+NDK_HOME=/path/to/android-sdk/ndk/27.2.12479018 \
+JAVA_HOME=/path/to/jdk \
+npm run tauri -- android build --debug --apk --target aarch64 --ci
+```
+
+The release workflow installs the Android SDK packages (platform/build-tools 37,
+NDK 27.2.12479018) and Rust Android target, builds an Android APK + AAB, and uploads
+them as workflow artifacts and to the draft GitHub release after the desktop publish
+job finishes. When Apple signing
+secrets are present it also builds a signed iOS IPA and uploads it. Without Apple
+secrets the iOS job is skipped; the Android job can still build, but an unsigned
+release APK/AAB is not suitable for store distribution.
+
+### Android signing
+
+Copy `src-tauri/gen/android/keystore.properties.example` to
+`src-tauri/gen/android/keystore.properties` (both are gitignored; never commit the
+keystore or passwords) and provide:
+
+```properties
+storeFile=release.keystore
+storePassword=...
+keyAlias=soradesk
+keyPassword=...
+```
+
+The release workflow creates these files from repository secrets:
+
+| Secret | Purpose |
+|---|---|
+| `ANDROID_KEYSTORE_BASE64` | Base64-encoded release keystore (`base64 -w0 release.keystore`) |
+| `ANDROID_KEYSTORE_PASSWORD` | Keystore password |
+| `ANDROID_KEY_ALIAS` | Key alias |
+| `ANDROID_KEY_PASSWORD` | Key password |
+
+### iOS signing
+
+Imported entitlements live in `src-tauri/gen/apple/soradesk_iOS/soradesk_iOS.entitlements`
+(keychain access group for secure token/key storage), and usage strings live in
+`project.yml` + `Info.plist` (microphone, camera, photo library). A signed iOS build
+needs Xcode with a development team and an Apple Developer account/provisioning
+profile. The release workflow reuses the Apple secrets documented below plus
+`APPLE_TEAM_ID`; when present it runs:
+
+```sh
+npm run tauri -- ios build --ci --target aarch64 --export-method app-store-connect
+```
+
+For distribution, upload the resulting IPA to TestFlight/App Store Connect and the
+Android AAB to Google Play Console internal/closed testing. Mobile release notes
+should call out that mobile requires SoraAgent 0.4.4+ with the matching bridge and
+that direct IP mode needs a trusted TLS certificate for `wss://`.
 
 ## Updater key
 
@@ -80,7 +146,7 @@ openssl base64 -A -in DeveloperID.p12 -out apple-certificate-base64.txt
 the certificate requires a Mac and a paid Apple Developer account; the CI build runs
 on GitHub's macOS runner. Without these secrets the macOS job still produces an
 ad-hoc-signed build, but Gatekeeper will warn on other machines and the release is
-not notarized. This is the state of the v0.3.0 macOS build.
+not notarized. This is the state of the v0.3.1 macOS build.
 
 The webview records voice notes, so `src-tauri/Info.plist` carries the microphone
 usage string and `src-tauri/Entitlements.plist` grants the hardened-runtime audio
@@ -98,7 +164,7 @@ server.
 
 Without these secrets the Windows job still builds and uploads installers, but they
 are unsigned and SmartScreen will warn until the certificate builds reputation. This
-is the state of the v0.3.0 Windows installer.
+is the state of the v0.3.1 Windows installer.
 
 Encode the `.pfx` as a single line before adding it as a secret:
 
@@ -121,7 +187,7 @@ checkout:
 ```sh
 git init -b main
 git add .
-git commit -m "SoraDesk 0.3.0"
+git commit -m "SoraDesk 0.3.1"
 gh repo create Mochi-Sora/SoraDesk --public --source=. --remote=origin --push
 ```
 
@@ -148,7 +214,7 @@ Set the release secrets (repository → Settings → Secrets and variables → A
 ## Cut a release
 
 1. Bump the version everywhere it is stamped: `package.json` and
-   `package-lock.json` (`npm version 0.3.0 --no-git-tag-version` updates both),
+   `package-lock.json` (`npm version 0.3.1 --no-git-tag-version` updates both),
    `src-tauri/tauri.conf.json`, `src/protocol.ts` (`APP_VERSION`),
    `src-tauri/Cargo.toml` with its `Cargo.lock` entry, and the bridge
    (`bridge/pyproject.toml`, `bridge/sora_desktop/__init__.py`). Give the CHANGELOG section a released
@@ -159,8 +225,8 @@ Set the release secrets (repository → Settings → Secrets and variables → A
 2. Commit, then tag and push:
 
    ```sh
-   git tag v0.3.0
-   git push origin v0.3.0
+   git tag v0.3.1
+   git push origin v0.3.1
    ```
 
 3. The workflow creates a **draft** GitHub release with the bundles, updater
@@ -178,7 +244,7 @@ Set the release secrets (repository → Settings → Secrets and variables → A
    re-run it after the manifest is repaired:
 
    ```sh
-   node dev/check-release.mjs --tag v0.3.0
+   node dev/check-release.mjs --tag v0.3.1
    ```
 5. Download and smoke-test the draft assets, then publish the release.
 6. The updater endpoint

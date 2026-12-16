@@ -4,12 +4,12 @@
 
 <h1 align="center">SoraDesk</h1>
 
-<p align="center"><strong>SoraAgent, on your desktop.</strong></p>
+<p align="center"><strong>SoraAgent, on your desktop and phone.</strong></p>
 
 <p align="center">
-  <a href="https://github.com/Mochi-Sora/SoraDesk/releases"><img src="https://img.shields.io/badge/version-0.3.0-1f6feb" alt="Version 0.3.0"></a>
+  <a href="https://github.com/Mochi-Sora/SoraDesk/releases"><img src="https://img.shields.io/badge/version-0.3.1-1f6feb" alt="Version 0.3.1"></a>
   <a href="https://tauri.app/"><img src="https://img.shields.io/badge/Tauri-v2-24c8db" alt="Tauri v2"></a>
-  <a href="https://github.com/Mochi-Sora/SoraDesk/releases"><img src="https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux-555" alt="macOS, Windows, Linux"></a>
+  <a href="https://github.com/Mochi-Sora/SoraDesk/releases"><img src="https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux%20%7C%20iOS%20%7C%20Android-555" alt="macOS, Windows, Linux, iOS, Android"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--only-2ea44f" alt="AGPL-3.0-only"></a>
 </p>
 
@@ -21,15 +21,15 @@
   <a href="https://github.com/Mochi-Sora/SoraAgent">SoraAgent</a>
 </p>
 
-**SoraDesk is the native desktop client for [SoraAgent](https://github.com/Mochi-Sora/SoraAgent).** It gives a local or remote SoraAgent runtime a real window: streaming chat, persistent sessions, Specialists, calendar, memories, attachments, voice notes, approvals, and settings — over a direct local connection, a supervised SSH tunnel, or opt-in direct IP.
+**SoraDesk is the native client for [SoraAgent](https://github.com/Mochi-Sora/SoraAgent) on desktop and mobile.** It gives a local or remote SoraAgent runtime a real window or phone app: streaming chat, persistent sessions, Specialists, calendar, memories, attachments, voice notes, approvals, and settings — over a direct local connection, a supervised SSH tunnel, or opt-in direct IP.
 
-> **Status:** v0.3.0 is published. SoraDesk is a **client**, not a standalone agent: it needs SoraAgent **0.4.4+** and the matching `sora-desktop` bridge. Updater artifacts are signed; macOS and Windows installers are unsigned, so first launch may show a Gatekeeper or SmartScreen warning.
+> **Status:** v0.3.1 is published for desktop, and the same Tauri v2 project ships iOS and Android targets. SoraDesk is a **client**, not a standalone agent: it needs SoraAgent **0.4.4+** and the matching `sora-desktop` bridge. Mobile builds have been verified on iOS Simulator and Android Emulator; signed iOS/Android store builds and physical-device validation are still pending. Desktop updater artifacts are signed; macOS and Windows installers are unsigned, so first launch may show a Gatekeeper or SmartScreen warning.
 
 ## At a glance
 
 **It is**
 
-- a Tauri v2 desktop app: a Rust transport shell and a vanilla TypeScript UI;
+- a Tauri v2 desktop and mobile app: a Rust transport shell and a vanilla TypeScript UI;
 - a client for one SoraAgent runtime, with the same protocol locally, over SSH, or over TLS;
 - a place to chat, inspect sessions, manage persistent Specialists, use the calendar, search memories, and approve consequential tool calls;
 - a small front end that deliberately does **not** duplicate the agent's state — sessions, calendar, memory, and identity stay in SoraAgent.
@@ -37,7 +37,6 @@
 **It is not**
 
 - a model, a hosted chat service, or a replacement for SoraAgent;
-- a mobile app;
 - a second agent with its own prompts, tools, or memory.
 
 **Best for**
@@ -55,6 +54,7 @@
 | Connect a real SoraAgent backend | [Real SoraAgent backend](#real-soraagent-backend) |
 | Connect over SSH to a VPS | [Real SoraAgent backend](#real-soraagent-backend) and [connection modes](docs/connections.md) |
 | Build the desktop app yourself | [Desktop app](#desktop-app-needs-the-rust-toolchain) |
+| Build the mobile apps | [Mobile (iOS and Android)](#mobile-ios-and-android) |
 | Understand the client/server protocol | [Sora Protocol v2](https://github.com/Mochi-Sora/SoraAgent/blob/main/docs/protocol/v2.md) and the [migration guide](https://github.com/Mochi-Sora/SoraAgent/blob/main/docs/protocol/v1-to-v2.md) |
 | Cut a release | [docs/release.md](docs/release.md) |
 | Ask a question | [Discord](https://discord.gg/s8W6JfBSMH) |
@@ -62,7 +62,7 @@
 ## Why SoraDesk
 
 - **One protocol, three connections.** Sora Protocol v2 over local loopback, supervised SSH, or opt-in direct IP; no duplicated agent state.
-- **v2 all the way down.** SoraDesk 0.3.0 speaks Sora Protocol v2 only; the v1 wire path was removed with SoraAgent 0.4.4.
+- **v2 all the way down.** SoraDesk 0.3.1 speaks Sora Protocol v2 only; the v1 wire path was removed with SoraAgent 0.4.4.
 - **Observable by design.** The bridge publishes v2 `events.subscribe` topics (`chat`, `sessions`), so companions can follow activity with the `observe` scope without chat access.
 - **Framework updates built in.** Update SoraAgent from Settings; the local or remote bridge restarts into the new framework and the app reconnects.
 - **Chat that streams and asks.** Tool chips, file-edit previews, human approvals, stop/interrupt, and queued drafts.
@@ -74,9 +74,10 @@
 ## Download
 
 Get the latest build from [GitHub Releases](https://github.com/Mochi-Sora/SoraDesk/releases/latest).
-v0.3.0 ships a universal macOS `.dmg`, a Windows NSIS installer, and Linux
-`.AppImage`, `.deb`, and `.rpm` packages. The updater artifacts are signed; the
-macOS and Windows installers are unsigned for now.
+v0.3.1 ships a universal macOS `.dmg`, a Windows NSIS installer, and Linux
+`.AppImage`, `.deb`, and `.rpm` packages, plus Android APK/AAB builds on tagged
+releases (and a signed iOS IPA when Apple signing secrets are configured). Desktop
+updater artifacts are signed; the macOS and Windows installers are unsigned for now.
 
 ## Quickstart
 
@@ -112,6 +113,34 @@ Requires `cargo`/`rustc` on `PATH` (`~/.cargo/bin`). The Rust side owns the WebS
 SSH tunnel supervisor, reconnect/backoff, and connection profiles. Release signing,
 notarization, updater artifacts, and the tag workflow are covered in
 [`docs/release.md`](docs/release.md).
+
+### Mobile (iOS and Android)
+
+SoraDesk has Tauri v2 mobile targets in `src-tauri/gen/apple` and
+`src-tauri/gen/android`. Mobile supports direct `wss://` profiles and SSH profiles
+through an in-app `russh` tunnel; tokens, imported SSH keys, passphrases, and pinned
+host keys are stored in iOS Keychain / Android Keystore-backed secure storage. Local
+desktop-bridge mode, the `sora-desktop` CLI, and the desktop updater are hidden on
+mobile.
+
+Prerequisites: Xcode with an iOS Simulator runtime and CocoaPods (iOS); Android SDK
+with platform/build-tools 37, NDK 27.2.12479018, and JDK 17+ (Android).
+
+```bash
+# iOS Simulator debug build (unsigned)
+npm run tauri -- ios build --debug --target aarch64-sim --no-sign --ci
+
+# Android debug APK
+export ANDROID_HOME=/path/to/android-sdk
+export NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
+export JAVA_HOME=/path/to/jdk
+npm run tauri -- android build --debug --apk --target aarch64 --ci
+```
+
+Direct IP mode requires a `wss://` endpoint (for example a TLS-terminating reverse
+proxy in front of the bridge's loopback `ws://127.0.0.1:18791`). The mobile app
+reconnects when it returns to the foreground; it does not keep a background
+WebSocket. Signed iOS/Android release steps are in [`docs/release.md`](docs/release.md).
 
 ### Real SoraAgent backend
 
@@ -201,12 +230,16 @@ SoraDesk/
 │   └── views/             # chat, sessions, calendar, memories, settings
 └── src-tauri/
     ├── icons/             # generated from icons/soradesk-icon.svg
+    ├── gen/
+    │   ├── apple/         # Tauri iOS XcodeGen/CocoaPods project
+    │   └── android/       # Tauri Android Gradle project
     ├── tauri.conf.json    # bundle, signing, and updater config
     ├── tauri.release.conf.json  # release-only updater artifacts
     └── src/
-        ├── transport.rs   # profile → "a reachable ws:// URL"
-        ├── tunnel.rs      # supervised `ssh -N -L` tunnel
-        ├── config.rs      # persisted connection profiles + device tokens
+        ├── transport.rs   # profile → "a reachable ws:// or wss:// URL"
+        ├── tunnel.rs      # desktop `ssh -N -L`; mobile in-app russh tunnel
+        ├── config.rs      # connection profiles + platform token handling
+        ├── secrets.rs     # mobile Keychain / Keystore-backed secure storage
         └── ws.rs          # protocol client, status machine, reconnect loop
 ```
 
@@ -217,7 +250,9 @@ Design rules:
 
 - one protocol everywhere, even locally — no second code path;
 - Sora Protocol v2 only; the v1 wire path was removed in SoraAgent 0.4.4;
-- pairing-code device authorization (revocable), never passwords;
+- pairing-code device authorization (revocable), never account passwords; mobile
+  device tokens, SSH keys, passphrases, and pinned host keys live in platform secure
+  storage rather than `profiles.json`;
 - direct IP is opt-in, requires TLS + token, and plaintext `ws://` is refused for
   non-loopback hosts;
 - read-only views (`calendar.list`, `memory.stats`) surface SoraAgent's own state instead of
@@ -260,9 +295,10 @@ voice notes, audio, video and arbitrary files are all the same frame.
   cached per id);
 - audio attachments go through SoraAgent's file understander when one is configured (the
   transcript is appended to the message the model sees);
-- recording needs macOS microphone permission — `src-tauri/Info.plist` carries the usage
-  description and `src-tauri/Entitlements.plist` the hardened-runtime audio entitlement, so the
-  prompt only appears for a bundled build.
+- recording needs microphone permission: `src-tauri/Info.plist` carries the macOS
+  usage description and `src-tauri/Entitlements.plist` the hardened-runtime audio
+  entitlement; the iOS project carries microphone/camera/photo usage strings and the
+  Android manifest declares `RECORD_AUDIO`.
 
 ## Queueing
 
@@ -283,17 +319,23 @@ Settings → Updates checks the manifest at the endpoint in `tauri.conf.json`
 Update packages are signed with the Tauri updater key; the private key never lives in
 the repository. Release notes are in [CHANGELOG.md](CHANGELOG.md). The tag workflow builds macOS (universal), Linux, and Windows assets,
 notarizes macOS when the Apple secrets are present, signs Windows when the Authenticode
-secrets are present, and uploads `latest.json`. v0.3.0 was published without Apple
-notarization or Windows Authenticode, so those installers are unsigned; the updater
-packages are signed. See [`docs/release.md`](docs/release.md).
+secrets are present, and uploads `latest.json`. Mobile releases build an Android
+APK/AAB and, when Apple signing secrets are configured, a signed iOS IPA; mobile app
+updates are delivered through the App Store and Google Play. v0.3.1 was published
+without Apple notarization or Windows Authenticode, so those desktop installers are
+unsigned; the updater packages are signed. See [`docs/release.md`](docs/release.md).
 
 ## Not done yet
 
-- macOS notarization and Windows Authenticode are not configured yet. The v0.3.0
+- macOS notarization and Windows Authenticode are not configured yet. The v0.3.1
   installers are unsigned; Gatekeeper and SmartScreen will warn on first launch — see
   [`docs/release.md`](docs/release.md).
 - A signed follow-up release is planned once the Apple and Windows certificates are
   available.
+- Signed iOS/Android store builds are not configured yet. Mobile builds are verified
+  on iOS Simulator and Android Emulator; signed iOS builds, store distribution,
+  physical-device media/permission checks, and a real TLS `wss://` endpoint remain
+  to be validated.
 
 ## SoraPlatform
 

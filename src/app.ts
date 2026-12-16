@@ -29,6 +29,13 @@ export interface Actions {
   approve(approvalId: string): Promise<void>;
   deny(approvalId: string): Promise<void>;
   saveProfile(profile: Profile): Promise<void>;
+  importSshKey(
+    profileId: string,
+    key: string,
+    passphrase: string | null,
+    label: string | null,
+  ): Promise<void>;
+  forgetSshHostKey(profileId: string): Promise<void>;
   deleteProfile(id: string): Promise<void>;
   setActiveProfile(id: string | null): Promise<void>;
   forgetToken(profileId: string): Promise<void>;

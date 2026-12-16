@@ -6,6 +6,9 @@ import { ChatController } from "./chat";
 import { Client } from "./connection/client";
 import {
   deleteProfile as deleteProfileRequest,
+  forgetSshHostKey as forgetSshHostKeyRequest,
+  importSshKey as importSshKeyRequest,
+  isMobile,
   isTauri,
   listProfiles,
   setActiveProfile as setActiveProfileRequest,
@@ -60,6 +63,24 @@ const initialState: AppState = {
 const store = createStore(initialState);
 const client = new Client();
 const chat = new ChatController(client, store, (message, kind) => toast(message, kind));
+
+// Keep the mobile shell sized to the visual viewport when the keyboard opens.
+if (isMobile) {
+  document.documentElement.classList.add("is-mobile");
+  const viewport = window.visualViewport;
+  const updateViewport = (): void => {
+    const height = viewport?.height ?? window.innerHeight;
+    document.documentElement.style.setProperty("--app-height", `${Math.round(height)}px`);
+    const keyboard =
+      viewport !== null && window.innerHeight - viewport.height > 120;
+    document.documentElement.classList.toggle("keyboard-open", keyboard);
+  };
+  viewport?.addEventListener("resize", updateViewport);
+  window.addEventListener("orientationchange", () => {
+    setTimeout(updateViewport, 150);
+  });
+  updateViewport();
+}
 
 // --- shell -------------------------------------------------------------------
 
@@ -296,6 +317,16 @@ const actions: Actions = {
     store.set({ profiles });
     toast(`profile "${profile.name}" saved`);
   },
+  async importSshKey(profileId, key, passphrase, label) {
+    const profiles = await importSshKeyRequest(profileId, key, passphrase, label);
+    store.set({ profiles });
+    toast("SSH key imported into device secure storage");
+  },
+  async forgetSshHostKey(profileId) {
+    const profiles = await forgetSshHostKeyRequest(profileId);
+    store.set({ profiles });
+    toast("Pinned SSH host key cleared; the next connection will trust the server key again");
+  },
   async deleteProfile(id) {
     const profiles = await deleteProfileRequest(id);
     store.set({ profiles });
@@ -342,6 +373,10 @@ const statusLabel = (state: AppState): string => {
         : "Error";
     case "unauthorized":
       return "Unauthorized — pair again";
+    case "disconnected":
+      return state.status.detail
+        ? `Disconnected: ${truncate(state.status.detail, 90)}`
+        : "Disconnected";
     default:
       return "Disconnected";
   }

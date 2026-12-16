@@ -1,4 +1,6 @@
 mod config;
+#[cfg(mobile)]
+mod secrets;
 mod transport;
 mod tunnel;
 mod ws;
@@ -7,10 +9,16 @@ use tauri::{Manager, RunEvent};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default().plugin(tauri_plugin_dialog::init());
+
+    // Updater and process relaunch are desktop-only; mobile releases are
+    // updated through the platform store.
+    #[cfg(desktop)]
+    let builder = builder
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .plugin(tauri_plugin_process::init())
-        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_process::init());
+
+    builder
         .manage(ws::WsState::default())
         .invoke_handler(tauri::generate_handler![
             config::list_profiles,
@@ -18,6 +26,8 @@ pub fn run() {
             config::delete_profile,
             config::set_active_profile,
             config::set_device_token,
+            config::import_ssh_key,
+            config::forget_ssh_host_key,
             ws::connect,
             ws::disconnect,
             ws::send,
@@ -46,6 +56,26 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building the SoraDesk application")
         .run(|app, event| {
+            #[cfg(mobile)]
+            match &event {
+                RunEvent::WindowEvent {
+                    event: tauri::WindowEvent::Suspended,
+                    ..
+                } => {
+                    ws::suspend(app);
+                    return;
+                }
+                RunEvent::WindowEvent {
+                    event: tauri::WindowEvent::Resumed,
+                    ..
+                }
+                | RunEvent::Resumed => {
+                    ws::resume(app);
+                    return;
+                }
+                _ => {}
+            }
+
             if let RunEvent::Exit = event {
                 ws::shutdown(app);
             }

@@ -1,6 +1,6 @@
 [package]
 name = "soradesk"
-version = "0.3.0"
+version = "0.3.1"
 description = "Desktop client for the SoraAgent runtime"
 authors = ["Mochi-Sora <Mochi-Sora@users.noreply.github.com>"]
 edition = "2024"
@@ -20,8 +20,6 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "2", features = [] }
-tauri-plugin-process = "2"
-tauri-plugin-updater = "2"
 tauri-plugin-dialog = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -30,6 +28,32 @@ tokio-tungstenite = { version = "0.30.0", features = ["rustls-tls-webpki-roots"]
 futures-util = "0.3.34"
 tokio-util = { version = "0.7.20", features = ["rt"] }
 dirs = "7.0.0"
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri-plugin-process = "2"
+tauri-plugin-updater = "2"
+
+[target.'cfg(any(target_os = "ios", target_os = "android"))'.dependencies]
+keyring-core = "1"
+russh = { version = "0.66", default-features = false, features = [
+    "ring",
+    "flate2",
+    "cipher-aes-cbc",
+    "cipher-aes-ctr",
+    "cipher-aes-gcm",
+    "kex-dh",
+    "kex-ecdh",
+    "key-ecdsa",
+    "key-rsa",
+    "key-encryption",
+    "hash-sha1",
+] }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+apple-native-keyring-store = { version = "1", default-features = false, features = ["protected"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+android-native-keyring-store = "2"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

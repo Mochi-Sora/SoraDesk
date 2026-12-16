@@ -5,11 +5,17 @@ import { button, el, type ViewContext, type ViewModule } from "../app";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import type { Update } from "@tauri-apps/plugin-updater";
 import type { GatewayState } from "../connection/gateway";
-import { isTauri, type ConnectionMode, type Profile } from "../connection/profiles";
+import {
+  isMobile,
+  isTauri,
+  type ConnectionMode,
+  type Profile,
+} from "../connection/profiles";
 import { errorText, formatTimestamp, truncate } from "../format";
 import { APP_VERSION } from "../protocol";
 
-const MODES: ConnectionMode[] = ["local", "ssh", "ip"];
+// Mobile has no local bridge; SSH is handled by the in-app russh tunnel.
+const MODES: ConnectionMode[] = isMobile ? ["ip", "ssh"] : ["local", "ssh", "ip"];
 
 function modeBadge(mode: ConnectionMode): HTMLElement {
   return el("span", `badge mode-${mode}`, mode);
@@ -27,7 +33,13 @@ export const settingsView: ViewModule = {
     const titleWrap = el("div", "view-title");
     titleWrap.append(el("h2", undefined, "Settings"));
     titleWrap.append(
-      el("span", "subtle", "connections, device tokens, and the local desktop bridge"),
+      el(
+        "span",
+        "subtle",
+        isMobile
+          ? "connections and device tokens"
+          : "connections, device tokens, and the local desktop bridge",
+      ),
     );
     head.append(titleWrap);
 
@@ -64,6 +76,9 @@ export const settingsView: ViewModule = {
     const sshHostInput = el("input");
     sshHostInput.type = "text";
     sshHostInput.placeholder = "ubuntu@203.0.113.10";
+    sshHostInput.autocapitalize = "off";
+    sshHostInput.autocomplete = "off";
+    sshHostInput.spellcheck = false;
     sshHostField.append(
       sshHostInput,
       el("span", "field-hint", "The same target you would pass to ssh."),
@@ -117,7 +132,80 @@ export const settingsView: ViewModule = {
     sshRemoteInput.max = "65535";
     sshRemoteInput.placeholder = "18791";
     sshRemoteField.append(sshRemoteInput);
-    sshBlock.append(sshHostField, sshPortField, sshKeyField, sshRemoteField);
+
+    let pendingSshKey: { name: string; text: string } | null = null;
+    const sshKeyFileField = el("div", "field");
+    sshKeyFileField.append(el("label", undefined, "Private key file"));
+    const sshKeyFileInput = el("input");
+    sshKeyFileInput.type = "file";
+    sshKeyFileInput.accept = ".pem,.key,.openssh,.txt,text/plain,application/x-pem-file";
+    sshKeyFileInput.autocomplete = "off";
+    const sshKeyFileHint = el(
+      "span",
+      "field-hint",
+      "The private key itself, not the .pub file. Stored in device secure storage.",
+    );
+    const sshKeyStatus = el("span", "field-hint", "");
+    sshKeyFileInput.onchange = () => {
+      const file = sshKeyFileInput.files?.[0];
+      if (!file) {
+        pendingSshKey = null;
+        sshKeyStatus.textContent = "";
+        return;
+      }
+      void file
+        .text()
+        .then((text) => {
+          pendingSshKey = { name: file.name, text };
+          sshKeyStatus.textContent = `Selected: ${file.name}`;
+          formError.classList.add("hidden");
+        })
+        .catch((error) => {
+          pendingSshKey = null;
+          formError.textContent = errorText(error);
+          formError.classList.remove("hidden");
+        });
+    };
+    sshKeyFileField.append(sshKeyFileInput, sshKeyFileHint, sshKeyStatus);
+
+    const sshPassphraseField = el("div", "field");
+    sshPassphraseField.append(el("label", undefined, "Key passphrase (optional)"));
+    const sshPassphraseInput = el("input");
+    sshPassphraseInput.type = "password";
+    sshPassphraseInput.placeholder = "Leave blank if the key has no passphrase";
+    sshPassphraseInput.autocomplete = "off";
+    sshPassphraseField.append(sshPassphraseInput);
+
+    const forgetHostKeyRow = el("div", "btn-row");
+    const forgetHostKeyBtn = button("Forget pinned host key", "btn ghost small");
+    forgetHostKeyBtn.type = "button";
+    forgetHostKeyBtn.title =
+      "Use only if the server's host key changed intentionally (for example after reinstalling the host)";
+    forgetHostKeyBtn.onclick = () => {
+      const target = editing;
+      if (!target) {
+        formError.textContent = "Save the profile before clearing its pinned host key.";
+        formError.classList.remove("hidden");
+        return;
+      }
+      void (async () => {
+        try {
+          await ctx.actions.forgetSshHostKey(target.id);
+        } catch (error) {
+          formError.textContent = errorText(error);
+          formError.classList.remove("hidden");
+        }
+      })();
+    };
+    forgetHostKeyRow.append(forgetHostKeyBtn);
+
+    sshBlock.append(sshHostField, sshPortField);
+    if (isMobile) {
+      sshBlock.append(sshKeyFileField, sshPassphraseField, forgetHostKeyRow);
+    } else {
+      sshBlock.append(sshKeyField);
+    }
+    sshBlock.append(sshRemoteField);
 
     const ipBlock = el("div", "form-block hidden");
     const ipNotice = el("p", "notice");
@@ -130,6 +218,10 @@ export const settingsView: ViewModule = {
     ipField.append(el("label", undefined, "Endpoint"));
     const ipInput = el("input");
     ipInput.type = "text";
+    ipInput.inputMode = "url";
+    ipInput.autocapitalize = "off";
+    ipInput.autocomplete = "off";
+    ipInput.spellcheck = false;
     ipInput.placeholder = "wss://vps.example.com:18791";
     ipField.append(ipInput);
     ipBlock.append(ipNotice, ipField);
@@ -171,13 +263,18 @@ export const settingsView: ViewModule = {
       const source = profile ?? {
         id: crypto.randomUUID(),
         name: "",
-        mode: "local" as ConnectionMode,
+        mode: isMobile ? ("ip" as ConnectionMode) : ("local" as ConnectionMode),
       };
       nameInput.value = source.name;
-      modeSelect.value = source.mode;
+      modeSelect.value = MODES.includes(source.mode) ? source.mode : MODES[0];
       sshHostInput.value = source.sshHost ?? "";
       sshPortInput.value = source.sshPort ? String(source.sshPort) : "22";
-      sshKeyInput.value = source.sshKey ?? "";
+      sshKeyInput.value = isMobile ? "" : (source.sshKey ?? "");
+      pendingSshKey = null;
+      sshKeyFileInput.value = "";
+      sshPassphraseInput.value = "";
+      sshKeyStatus.textContent = source.sshKey ? `Saved key: ${source.sshKey}` : "";
+      forgetHostKeyBtn.classList.toggle("hidden", !editing);
       sshRemoteInput.value = source.sshRemotePort ? String(source.sshRemotePort) : "18791";
       ipInput.value = source.url ?? "";
       autoInput.checked = source.autoConnect ?? false;
@@ -206,13 +303,19 @@ export const settingsView: ViewModule = {
       event.preventDefault();
       void (async () => {
         const mode = modeSelect.value as ConnectionMode;
+        const mobileSsh = isMobile && mode === "ssh";
         const profile: Profile = {
           id: editing?.id ?? crypto.randomUUID(),
           name: nameInput.value.trim() || mode,
           mode,
           sshHost: mode === "ssh" ? sshHostInput.value.trim() || null : null,
           sshPort: mode === "ssh" ? numberOrNull(sshPortInput.value) : null,
-          sshKey: mode === "ssh" ? sshKeyInput.value.trim() || null : null,
+          sshKey:
+            mode === "ssh"
+              ? mobileSsh
+                ? (editing?.sshKey ?? null)
+                : sshKeyInput.value.trim() || null
+              : null,
           sshRemotePort: mode === "ssh" ? numberOrNull(sshRemoteInput.value) : null,
           url: mode === "ip" ? ipInput.value.trim() || null : null,
           token: editing?.token ?? null,
@@ -223,7 +326,12 @@ export const settingsView: ViewModule = {
           formError.classList.remove("hidden");
           return;
         }
-        if (mode === "ssh" && !profile.sshKey) {
+        if (mode === "ssh" && mobileSsh && !pendingSshKey && !editing?.sshKey) {
+          formError.textContent = "SSH mode needs an imported private key file.";
+          formError.classList.remove("hidden");
+          return;
+        }
+        if (mode === "ssh" && !mobileSsh && !profile.sshKey) {
           formError.textContent = "SSH mode needs a private key file.";
           formError.classList.remove("hidden");
           return;
@@ -238,6 +346,14 @@ export const settingsView: ViewModule = {
         }
         try {
           await ctx.actions.saveProfile(profile);
+          if (mobileSsh && pendingSshKey) {
+            await ctx.actions.importSshKey(
+              profile.id,
+              pendingSshKey.text,
+              sshPassphraseInput.value || null,
+              pendingSshKey.name,
+            );
+          }
           closeForm();
         } catch (error) {
           formError.textContent = errorText(error);
@@ -273,7 +389,7 @@ export const settingsView: ViewModule = {
     let gatewayBusy = false;
     const gatewayPanel = el("div", "panel");
     const refreshGateway = async (): Promise<void> => {
-      if (!isTauri) return;
+      if (!isTauri || isMobile) return;
       try {
         gateway = await ctx.actions.localGatewayStatus();
       } catch (error) {
@@ -515,7 +631,7 @@ export const settingsView: ViewModule = {
     let availableUpdate: Update | null = null;
 
     const checkForUpdates = async (): Promise<void> => {
-      if (!isTauri || updatePhase === "checking" || updatePhase === "installing") return;
+      if (!isTauri || isMobile || updatePhase === "checking" || updatePhase === "installing") return;
       updatePhase = "checking";
       updateMessage = "Checking for updates…";
       render();
@@ -568,7 +684,9 @@ export const settingsView: ViewModule = {
           "p",
           "subtle",
           isTauri
-            ? "Stored in the app config directory. Tokens are revocable device tokens — never passwords."
+            ? isMobile
+              ? "Stored in the app config directory; tokens and SSH keys use device secure storage. Tokens are revocable device tokens — never passwords."
+              : "Stored in the app config directory. Tokens are revocable device tokens — never passwords."
             : "Profile editing is available in the desktop app; the browser dev backend uses a single synthetic profile.",
         ),
       );
@@ -628,11 +746,13 @@ export const settingsView: ViewModule = {
       if (formOpen) profilesSection.append(form);
       scroll.append(profilesSection);
 
-      const gatewaySection = el("section", "section");
-      gatewaySection.append(el("h3", undefined, "Local desktop bridge"));
-      buildGatewayPanel();
-      gatewaySection.append(gatewayPanel);
-      scroll.append(gatewaySection);
+      if (!isMobile) {
+        const gatewaySection = el("section", "section");
+        gatewaySection.append(el("h3", undefined, "Local desktop bridge"));
+        buildGatewayPanel();
+        gatewaySection.append(gatewayPanel);
+        scroll.append(gatewaySection);
+      }
 
       const activeProfile =
         state.profiles.profiles.find((profile) => profile.id === state.profiles.activeId) ?? null;
@@ -666,22 +786,32 @@ export const settingsView: ViewModule = {
         const updatesSection = el("section", "section");
         updatesSection.append(el("h3", undefined, "Updates"));
         const updatesPanel = el("div", "panel");
-        updatesPanel.append(el("p", "subtle", updateMessage));
-        const updatesRow = el("div", "btn-row");
-        const checkBtn = button("Check for updates", "btn ghost");
-        checkBtn.disabled = updatePhase === "checking" || updatePhase === "installing";
-        checkBtn.onclick = () => void checkForUpdates();
-        updatesRow.append(checkBtn);
-        if (availableUpdate) {
-          const installBtn = button(
-            updatePhase === "installing" ? "Installing…" : "Install and restart",
-            "btn primary",
+        if (isMobile) {
+          updatesPanel.append(
+            el(
+              "p",
+              "subtle",
+              "App updates are delivered through the App Store or Google Play on mobile.",
+            ),
           );
-          installBtn.disabled = updatePhase === "installing";
-          installBtn.onclick = () => void installUpdate();
-          updatesRow.append(installBtn);
+        } else {
+          updatesPanel.append(el("p", "subtle", updateMessage));
+          const updatesRow = el("div", "btn-row");
+          const checkBtn = button("Check for updates", "btn ghost");
+          checkBtn.disabled = updatePhase === "checking" || updatePhase === "installing";
+          checkBtn.onclick = () => void checkForUpdates();
+          updatesRow.append(checkBtn);
+          if (availableUpdate) {
+            const installBtn = button(
+              updatePhase === "installing" ? "Installing…" : "Install and restart",
+              "btn primary",
+            );
+            installBtn.disabled = updatePhase === "installing";
+            installBtn.onclick = () => void installUpdate();
+            updatesRow.append(installBtn);
+          }
+          updatesPanel.append(updatesRow);
         }
-        updatesPanel.append(updatesRow);
         updatesSection.append(updatesPanel);
         scroll.append(updatesSection);
       }

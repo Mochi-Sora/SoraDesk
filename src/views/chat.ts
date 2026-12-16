@@ -126,6 +126,7 @@ export const chatView: ViewModule = {
     const recordBtn = button("Record", "btn ghost");
     const input = el("textarea", "composer-input");
     input.rows = 2;
+    input.setAttribute("enterkeyhint", "send");
     const queueBtn = button("Queue", "btn ghost");
     queueBtn.classList.add("hidden");
     queueBtn.title = "Send when the running turn ends (Enter)";
@@ -415,9 +416,9 @@ export const chatView: ViewModule = {
       const line = el("span");
       const command = el("code", undefined, `sora-desktop pairing approve ${pairing.code}`);
       line.append(
-        "On the desktop bridge host, run ",
+        "On the bridge host, run ",
         command,
-        " — this window updates automatically.",
+        " — this device updates automatically.",
       );
       text.append(line);
       if (pairing.reason && pairing.reason !== "missing") {
@@ -433,9 +434,18 @@ export const chatView: ViewModule = {
       if (!empty) return;
       emptyState.replaceChildren();
       if (state.status.state !== "connected") {
-        emptyState.append(
-          el("p", undefined, "Not connected. Choose a profile in the top bar and press Connect."),
-        );
+        if (state.profiles.profiles.length === 0) {
+          const line = el("div", "empty-state-row");
+          line.append(el("p", undefined, "No connection profile yet."));
+          const openSettings = button("Open Settings", "btn ghost small");
+          openSettings.onclick = () => ctx.actions.navigate("settings");
+          line.append(openSettings);
+          emptyState.append(line);
+        } else {
+          emptyState.append(
+            el("p", undefined, "Not connected. Choose a profile in the top bar and press Connect."),
+          );
+        }
       } else if (!state.paired) {
         emptyState.append(el("p", undefined, "Waiting for device approval — see the pairing banner."));
       } else {

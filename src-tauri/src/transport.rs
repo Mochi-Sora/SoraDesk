@@ -1,17 +1,60 @@
-use std::path::PathBuf;
-use std::process::Stdio;
 use std::time::Duration;
 
 use serde::Serialize;
 use tauri::AppHandle;
 
-use crate::config::{self, Mode, Profile};
-use crate::tunnel::{SshSpec, TunnelHandle};
+#[cfg(desktop)]
+use std::path::PathBuf;
+#[cfg(desktop)]
+use std::process::Stdio;
 
-/// The result of resolving a profile: "a reachable ws:// URL".
+use crate::config::{Mode, Profile};
+#[cfg(desktop)]
+use crate::tunnel::{SshSpec, TunnelHandle};
+#[cfg(mobile)]
+use crate::tunnel::TunnelHandle;
+
+/// The result of resolving a profile: "a reachable ws:// or wss:// URL".
 /// Everything above this boundary is mode-agnostic.
 pub struct Target {
     pub ws_url: String,
+}
+
+/// Resolution failure classification: transient failures retry with backoff,
+/// permanent configuration failures stop and surface an error.
+#[allow(dead_code)]
+pub enum ResolveError {
+    Retry(String),
+    Fatal(String),
+}
+
+fn classify_error(err: String) -> ResolveError {
+    #[cfg(mobile)]
+    if is_permanent_mobile_error(&err) {
+        return ResolveError::Fatal(err);
+    }
+    ResolveError::Retry(err)
+}
+
+#[cfg(mobile)]
+fn is_permanent_mobile_error(err: &str) -> bool {
+    [
+        "local desktop bridge mode is unavailable",
+        "IP mode requires",
+        "refusing plaintext ws://",
+        "SSH profile is missing a target",
+        "no SSH private key is stored",
+        "could not parse SSH private key",
+        "the SSH host key changed",
+        "could not store the SSH host key",
+        "SSH authentication failed",
+        "iOS keychain unavailable",
+        "Android keystore unavailable",
+        "could not read secured secret",
+        "could not store secured secret",
+    ]
+    .iter()
+    .any(|needle| err.contains(needle))
 }
 
 /// Tolerant view of `~/.sora_agent/run/desktop.json` (written by the bridge CLI).
@@ -28,6 +71,7 @@ pub struct GatewayState {
     pub state_path: String,
 }
 
+#[cfg(desktop)]
 pub fn gateway_state_path() -> Result<PathBuf, String> {
     let home = dirs::home_dir().ok_or_else(|| "cannot resolve the home directory".to_string())?;
     Ok(home
@@ -38,6 +82,7 @@ pub fn gateway_state_path() -> Result<PathBuf, String> {
 
 /// Read the desktop bridge run-state file. Keys are matched
 /// case/spacing-insensitively, because the exact serialization is the bridge's business.
+#[cfg(desktop)]
 pub fn read_gateway_state() -> GatewayState {
     let path = gateway_state_path();
     let state_path = path
@@ -95,62 +140,126 @@ pub fn read_gateway_state() -> GatewayState {
     out
 }
 
+#[cfg(mobile)]
+pub fn read_gateway_state() -> GatewayState {
+    GatewayState {
+        found: false,
+        running: false,
+        port: None,
+        pid: None,
+        launch_mode: None,
+        started_at: None,
+        log_path: None,
+        state_path: String::new(),
+    }
+}
+
 /// Resolve a profile to a reachable WebSocket URL, spawning or reusing the SSH tunnel
 /// when needed. A healthy tunnel is kept across WebSocket reconnects.
 pub async fn resolve(
     profile: &Profile,
     tunnel: &mut Option<TunnelHandle>,
+) -> Result<Target, ResolveError> {
+    let result = match profile.mode {
+        Mode::Local => resolve_local(profile, tunnel).await,
+        Mode::Ssh => resolve_ssh(profile, tunnel).await,
+        Mode::Ip => resolve_ip(profile),
+    };
+    result.map_err(classify_error)
+}
+
+#[cfg(desktop)]
+async fn resolve_local(
+    _profile: &Profile,
+    _tunnel: &mut Option<TunnelHandle>,
 ) -> Result<Target, String> {
-    match profile.mode {
-        Mode::Local => {
-            let state = read_gateway_state();
-            let Some(port) = state.port else {
-                return Err(format!(
-                    "no local desktop bridge run-state found at {} — start it with `sora-desktop start`",
-                    state.state_path
-                ));
-            };
-            Ok(Target {
-                ws_url: format!("ws://127.0.0.1:{port}"),
-            })
+    let state = read_gateway_state();
+    let Some(port) = state.port else {
+        return Err(format!(
+            "no local desktop bridge run-state found at {} — start it with `sora-desktop start`",
+            state.state_path
+        ));
+    };
+    Ok(Target {
+        ws_url: format!("ws://127.0.0.1:{port}"),
+    })
+}
+
+#[cfg(mobile)]
+async fn resolve_local(
+    _profile: &Profile,
+    _tunnel: &mut Option<TunnelHandle>,
+) -> Result<Target, String> {
+    Err(
+        "local desktop bridge mode is unavailable on mobile — create an IP profile with a wss:// endpoint"
+            .to_string(),
+    )
+}
+
+#[cfg(desktop)]
+async fn resolve_ssh(
+    profile: &Profile,
+    tunnel: &mut Option<TunnelHandle>,
+) -> Result<Target, String> {
+    let spec = SshSpec::from_profile(profile)?;
+    let alive = match tunnel.as_mut() {
+        Some(handle) => handle.healthy().await,
+        None => false,
+    };
+    if !alive {
+        if let Some(old) = tunnel.take() {
+            old.kill().await;
         }
-        Mode::Ssh => {
-            let spec = SshSpec::from_profile(profile)?;
-            let alive = match tunnel.as_mut() {
-                Some(handle) => handle.healthy().await,
-                None => false,
-            };
-            if !alive {
-                if let Some(old) = tunnel.take() {
-                    old.kill().await;
-                }
-                *tunnel = Some(TunnelHandle::spawn(&spec).await?);
-            }
-            let handle = tunnel
-                .as_mut()
-                .expect("the tunnel was just spawned or reused");
-            handle.wait_ready(Duration::from_secs(20)).await?;
-            Ok(Target {
-                ws_url: format!("ws://127.0.0.1:{}", handle.local_port),
-            })
-        }
-        Mode::Ip => {
-            let url = profile.url.clone().unwrap_or_default();
-            if !(url.starts_with("wss://") || url.starts_with("ws://")) {
-                return Err("IP mode requires a ws:// or wss:// URL".to_string());
-            }
-            let is_loopback = url.starts_with("ws://127.0.0.1")
-                || url.starts_with("ws://localhost")
-                || url.starts_with("ws://[::1]");
-            if url.starts_with("ws://") && !is_loopback {
-                return Err(
-                    "refusing plaintext ws:// to a non-loopback host — direct mode requires wss:// (TLS)"
-                        .to_string(),
-                );
-            }
-            Ok(Target { ws_url: url })
-        }
+        *tunnel = Some(TunnelHandle::spawn(&spec).await?);
     }
+    let handle = tunnel
+        .as_mut()
+        .expect("the tunnel was just spawned or reused");
+    handle.wait_ready(Duration::from_secs(20)).await?;
+    Ok(Target {
+        ws_url: format!("ws://127.0.0.1:{}", handle.local_port),
+    })
+}
+
+#[cfg(mobile)]
+async fn resolve_ssh(
+    profile: &Profile,
+    tunnel: &mut Option<TunnelHandle>,
+) -> Result<Target, String> {
+    let alive = match tunnel.as_mut() {
+        Some(handle) => handle.healthy().await,
+        None => false,
+    };
+    if !alive {
+        if let Some(old) = tunnel.take() {
+            old.kill().await;
+        }
+        *tunnel = Some(TunnelHandle::spawn(profile).await?);
+    }
+    let handle = tunnel
+        .as_mut()
+        .expect("the tunnel was just spawned or reused");
+    handle.wait_ready(Duration::from_secs(20)).await?;
+    Ok(Target {
+        ws_url: format!("ws://127.0.0.1:{}", handle.local_port),
+    })
+}
+
+fn resolve_ip(profile: &Profile) -> Result<Target, String> {
+    let url = profile.url.clone().unwrap_or_default();
+    if !(url.starts_with("wss://") || url.starts_with("ws://")) {
+        return Err("IP mode requires a ws:// or wss:// URL".to_string());
+    }
+    let is_loopback = url.starts_with("ws://127.0.0.1")
+        || url.starts_with("ws://localhost")
+        || url.starts_with("ws://[::1]");
+    if url.starts_with("ws://") && !is_loopback {
+        return Err(
+            "refusing plaintext ws:// to a non-loopback host — direct mode requires wss:// (TLS)"
+                .to_string(),
+        );
+    }
+    Ok(Target { ws_url: url })
 }
 
 #[tauri::command]
@@ -166,6 +275,7 @@ pub struct CliOutput {
 }
 
 /// Run the `sora-desktop` CLI (local mode only). Never via a shell.
+#[cfg(desktop)]
 #[tauri::command]
 pub async fn gateway_cli(action: String) -> Result<CliOutput, String> {
     let args: Vec<&str> = match action.as_str() {
@@ -201,6 +311,15 @@ pub async fn gateway_cli(action: String) -> Result<CliOutput, String> {
     })
 }
 
+#[cfg(mobile)]
+#[tauri::command]
+pub async fn gateway_cli(action: String) -> Result<CliOutput, String> {
+    Err(format!(
+        "the desktop bridge CLI is unavailable on mobile (requested: {action})"
+    ))
+}
+
+#[cfg(desktop)]
 fn find_sora_desktop_binary() -> Option<PathBuf> {
     if let Ok(explicit) = std::env::var("SORA_DESKTOP_BIN") {
         let path = PathBuf::from(explicit);
@@ -257,6 +376,7 @@ fn find_sora_desktop_binary() -> Option<PathBuf> {
 
 /// Fixed remote script: update SoraAgent, refresh an editable bridge checkout
 /// when `sora-desktop update` exists, then restart the bridge.
+#[cfg(desktop)]
 const REMOTE_UPDATE_SCRIPT: &str = r#"
 BIN=""
 for dir in "$HOME/.local/share/sora-agent/venv/bin" "$HOME/.sora_agent/venv/bin" "$HOME/SoraAgent/.venv/bin" "$HOME/.local/bin" "/usr/local/bin" "/usr/bin"; do
@@ -282,6 +402,7 @@ fi
 exec "$BIN/sora-desktop" restart
 "#;
 
+#[cfg(desktop)]
 fn ssh_command(spec: &SshSpec) -> tokio::process::Command {
     let mut command = tokio::process::Command::new("ssh");
     command.arg("-T");
@@ -302,12 +423,13 @@ fn ssh_command(spec: &SshSpec) -> tokio::process::Command {
 
 /// Run the fixed update script on an SSH profile's host, then let the
 /// bridge restart. No user-supplied shell text is involved.
+#[cfg(desktop)]
 #[tauri::command]
 pub async fn remote_framework_update(
     app: AppHandle,
     profile_id: String,
 ) -> Result<CliOutput, String> {
-    let profile = config::find(&app, &profile_id)
+    let profile = crate::config::find(&app, &profile_id)
         .ok_or_else(|| format!("unknown profile: {profile_id}"))?;
     if profile.mode != Mode::Ssh {
         return Err("SSH framework updates require an SSH profile".to_string());
@@ -334,4 +456,13 @@ pub async fn remote_framework_update(
         ok: output.status.success(),
         output: text,
     })
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+pub async fn remote_framework_update(
+    _app: AppHandle,
+    _profile_id: String,
+) -> Result<CliOutput, String> {
+    Err("SSH framework updates are not available on mobile".to_string())
 }

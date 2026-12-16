@@ -32,6 +32,8 @@ pub struct StatusPayload {
 #[derive(Default, Clone)]
 pub struct WsState {
     inner: Arc<Mutex<Option<Session>>>,
+    /// Profile to reconnect when the app returns to the foreground.
+    resume_profile: Arc<Mutex<Option<String>>>,
 }
 
 struct Session {
@@ -95,6 +97,9 @@ pub fn start(app: AppHandle, state: &WsState, profile_id: String) -> Result<(), 
     let token = session.token.clone();
     if let Ok(mut guard) = state.inner.lock() {
         *guard = Some(session);
+    }
+    if let Ok(mut resume) = state.resume_profile.lock() {
+        *resume = Some(profile_id.clone());
     }
     let _ = app.emit(STATUS_EVENT, payload);
     tauri::async_runtime::spawn(session_task(
@@ -174,16 +179,19 @@ async fn session_task(
 
         let outcome = match transport::resolve(&profile, &mut tunnel).await {
             Ok(target) => run_connected(&app, &state, &token, &target, &mut receiver, &cancel).await,
-            Err(err) => Outcome::Retry(err),
+            Err(transport::ResolveError::Retry(err)) => Outcome::Retry(err),
+            Err(transport::ResolveError::Fatal(err)) => Outcome::Fatal(err),
         };
 
         match outcome {
             Outcome::Cancelled => break,
             Outcome::Unauthorized => {
+                clear_resume(&state, &profile.id);
                 mark(&app, &state, &token, "unauthorized", None, None);
                 break;
             }
             Outcome::Fatal(detail) => {
+                clear_resume(&state, &profile.id);
                 mark(&app, &state, &token, "error", Some(detail), None);
                 break;
             }
@@ -331,9 +339,20 @@ pub fn connect(app: AppHandle, state: State<'_, WsState>, profile_id: String) ->
     start(app, &state, profile_id)
 }
 
+fn clear_resume(state: &WsState, profile_id: &str) {
+    if let Ok(mut resume) = state.resume_profile.lock() {
+        if resume.as_deref() == Some(profile_id) {
+            *resume = None;
+        }
+    }
+}
+
 #[tauri::command]
 pub fn disconnect(app: AppHandle, state: State<'_, WsState>) {
     stop(&state);
+    if let Ok(mut resume) = state.resume_profile.lock() {
+        *resume = None;
+    }
     let _ = app.emit(
         STATUS_EVENT,
         StatusPayload {
@@ -368,8 +387,51 @@ pub fn connection_status(state: State<'_, WsState>) -> Option<StatusPayload> {
     }
 }
 
+/// Called when the mobile app backgrounds: stop the socket and remember the
+/// profile so `resume` can reconnect when the app returns to the foreground.
+#[cfg(mobile)]
+pub fn suspend(app: &AppHandle) {
+    let state = app.state::<WsState>();
+    let session = match state.inner.lock() {
+        Ok(mut guard) => guard.take(),
+        Err(_) => None,
+    };
+    let Some(session) = session else { return };
+    if let Ok(mut resume) = state.resume_profile.lock() {
+        *resume = Some(session.profile_id.clone());
+    }
+    session.cancel.cancel();
+    let _ = app.emit(
+        STATUS_EVENT,
+        StatusPayload {
+            state: "disconnected".to_string(),
+            mode: None,
+            detail: None,
+            attempt: 0,
+            profile_id: Some(session.profile_id),
+        },
+    );
+}
+
+/// Called when the mobile app returns to the foreground.
+#[cfg(mobile)]
+pub fn resume(app: &AppHandle) {
+    let state = app.state::<WsState>();
+    let profile_id = match state.resume_profile.lock() {
+        Ok(mut resume) => resume.take(),
+        Err(_) => None,
+    };
+    let Some(profile_id) = profile_id else { return };
+    if let Err(err) = start(app.clone(), &state, profile_id) {
+        eprintln!("soradesk: resume failed: {err}");
+    }
+}
+
 /// Called on app exit: cancel the session and let the task kill its tunnel.
 pub fn shutdown(app: &AppHandle) {
     let state = app.state::<WsState>();
     stop(&state);
+    if let Ok(mut resume) = state.resume_profile.lock() {
+        *resume = None;
+    }
 }

@@ -27,6 +27,12 @@ export interface ProfilesState {
 export const isTauri =
   typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
+/** True on iOS/Android (including iPadOS desktop-mode user agents). */
+export const isMobile =
+  typeof navigator !== "undefined" &&
+  (/Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1));
+
 const DEV_PROFILE_ID = "dev-local";
 const DEV_PORT_KEY = "soradesk.dev.port";
 const DEV_TOKEN_KEY = "soradesk.dev.token";
@@ -94,4 +100,19 @@ export async function setDeviceToken(
     return devState();
   }
   return invoke<ProfilesState>("set_device_token", { profileId, token });
+}
+
+export async function importSshKey(
+  profileId: string,
+  key: string,
+  passphrase: string | null,
+  label: string | null,
+): Promise<ProfilesState> {
+  if (!isTauri) throw new Error("SSH key import is only available in the app");
+  return invoke<ProfilesState>("import_ssh_key", { profileId, key, passphrase, label });
+}
+
+export async function forgetSshHostKey(profileId: string): Promise<ProfilesState> {
+  if (!isTauri) throw new Error("SSH host-key pinning is only used on mobile");
+  return invoke<ProfilesState>("forget_ssh_host_key", { profileId });
 }

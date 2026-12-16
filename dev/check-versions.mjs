@@ -25,4 +25,18 @@ if (versions.size !== 1) {
   process.exit(1);
 }
 
+// The generated iOS project hardcodes the bundle version in its XcodeGen spec.
+try {
+  const project = await read("src-tauri/gen/apple/project.yml");
+  const ios = project.match(/CFBundleShortVersionString:\s*([^\s]+)/)?.[1];
+  if (ios && ios !== pkg.version) {
+    console.error(
+      `check-versions: mismatch — src-tauri/gen/apple/project.yml=${ios}, package.json=${pkg.version}`,
+    );
+    process.exit(1);
+  }
+} catch {
+  // Mobile projects are optional in source-only checkouts.
+}
+
 console.log(`check-versions: ${pkg.version}`);

@@ -2,6 +2,28 @@
 
 All notable changes to SoraDesk are documented here.
 
+## [0.3.1] - 2026-12-16
+
+### Added
+
+- **iOS and Android targets** in the same Tauri v2 project (`src-tauri/gen/apple`,
+  `src-tauri/gen/android`) with a responsive mobile shell, bottom navigation, safe
+  area handling, and keyboard-aware composer sizing.
+- Mobile direct-IP (`wss://`) profiles and an in-app `russh` SSH tunnel with
+  public-key auth, encrypted-key support, TOFU host-key pinning, a **Forget pinned
+  host key** action, and fail-closed reporting for permanent connection errors.
+- Mobile secure storage for device tokens, imported SSH keys, passphrases, and
+  pinned host keys using iOS Keychain / Android Keystore-backed storage.
+- Mobile lifecycle reconnect: suspend cancels the socket and returning to the
+  foreground reconnects the active profile.
+- Android microphone permission and iOS microphone/camera/photo usage strings.
+- Mobile signing/CI scaffolding: Android optional `keystore.properties`, mobile
+  Rust checks in CI, and Android/iOS release jobs.
+
+### Changed
+
+- App, protocol, Tauri, Cargo, and bridge versions are 0.3.1.
+
 ## [0.3.0] - 2026-12-10
 
 ### Removed
