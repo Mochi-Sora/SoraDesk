@@ -1,6 +1,6 @@
 # SoraDesk ⇄ SoraAgent protocol
 
-SoraDesk 0.3.0 and the `sora_desktop` bridge speak **Sora Protocol v2** only. The
+SoraDesk 0.3.1 and the `sora_desktop` bridge speak **Sora Protocol v2** only. The
 v1 bridge protocol was deprecated in SoraAgent 0.4.3 and removed in 0.4.4.
 
 The canonical specification and migration guide live in SoraAgent:
