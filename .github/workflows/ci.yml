@@ -89,7 +89,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri -> target
-      - uses: android-actions/setup-android@v3
+      - uses: android-actions/setup-android@v4
         if: matrix.name == 'android'
       - name: Install Android SDK/NDK
         if: matrix.name == 'android'
