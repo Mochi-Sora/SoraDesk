@@ -100,7 +100,7 @@ export function toV2Request(frame: RequestFrame): Record<string, unknown> {
   return { v: 2, id: frame.id, type, params };
 }
 
-/** Translate a v2 response or event into the v1 frame shapes the UI consumes. */
+/** Translate a v2 response or event into the internal frame shapes the UI consumes. */
 export function fromV2Frame(value: unknown): ResponseFrame | EventFrame | null {
   if (typeof value !== "object" || value === null) return null;
   const raw = value as Record<string, unknown>;

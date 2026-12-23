@@ -112,14 +112,13 @@ export interface GatewayInfo {
   started_at?: number | string | null;
 }
 
-/** Advertised server limits (v1.2+ addition; absent on older gateways). */
+/** Advertised server limits (absent on older gateways). */
 export interface GatewayLimits {
   /** Largest accepted `media.upload` payload, decoded. */
   max_upload_bytes?: number;
   /**
-   * Present only when the gateway understands `media.fetch` (v1.3); its
-   * absence is the client's feature detection — fall back to metadata-only
-   * rendering.
+   * Present only when the gateway understands `media.fetch`; its absence
+   * is the client's feature detection — fall back to metadata-only rendering.
    */
   max_fetch_bytes?: number;
 }

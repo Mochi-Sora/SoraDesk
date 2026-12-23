@@ -1,4 +1,4 @@
-"""WebSocket server for the SoraDesk ↔ SoraAgent bridge (protocol v1)."""
+"""WebSocket server for the SoraDesk ↔ SoraAgent bridge (Sora Protocol v2)."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""SoraDesk bridge: expose a local SoraAgent runtime over protocol v1."""
+"""SoraDesk bridge: expose a local SoraAgent runtime over Sora Protocol v2."""
 
 from __future__ import annotations
 
