@@ -11,7 +11,6 @@ complete reply and the bridge emits a single authoritative ``message`` event.
 from __future__ import annotations
 
 import logging
-import os
 import threading
 import time
 import uuid
@@ -23,10 +22,8 @@ from typing import Any
 from sora_agent import __version__ as SORA_VERSION
 from sora_agent.approval import AutoApprovalGate
 from sora_agent.calendar import CalendarItem
-from sora_agent.channels import sessions as _sessions_module
 from sora_agent.channels.chat import CHAT_SYSTEM_PROMPT, ChatHandler
-from sora_agent.channels.sessions import SessionStore
-from sora_agent.channels.sessions import default_root as default_sessions_root
+from sora_agent.channels.sessions import UnifiedSessionStore
 from sora_agent.channels.types import (
     STREAM_DELTA_KIND,
     STREAM_END_KIND,
@@ -68,16 +65,6 @@ from .sessions import UNIFIED_SESSION_ID, UNIFIED_SESSION_KEY, ConversationHisto
 
 log = logging.getLogger("sora_desktop.runtime")
 
-_MIGRATE_LEGACY_SESSIONS = getattr(
-    _sessions_module, "migrate_legacy_sessions", None
-)
-
-
-def _memory_daily_dir(settings: Any) -> Path:
-    configured = os.getenv("SORA_MEMORY_ROOT", "").strip()
-    root = configured or settings.paths.memory_root
-    base = Path(root).expanduser() if root else Path.home() / ".sora_agent"
-    return base / "memory" / "daily"
 
 Emit = Callable[[str, dict[str, Any]], None]
 
@@ -356,22 +343,13 @@ class DesktopRuntime:
             self.memory = None
 
         sessions = build_sessions(self.settings)
-        if sessions is None:
-            # The desktop app always needs a transcript to render.  If the
-            # generic conversation-history feature was disabled, still keep
-            # the conversation on disk so the desktop transcript works.
-            sessions = SessionStore(default_sessions_root(), enabled=True)
-            if _MIGRATE_LEGACY_SESSIONS is not None:
-                try:
-                    _MIGRATE_LEGACY_SESSIONS(
-                        sessions,
-                        daily_dir=_memory_daily_dir(self.settings),
-                        state_root=state_root_path(self.settings),
-                    )
-                except Exception:
-                    log.exception("legacy session migration failed")
         self.sessions = sessions
-        self.catalog = ConversationHistory(sessions, self.uploads)
+        # When persistence is disabled the catalog exposes an empty history;
+        # the bridge never writes a private fallback session file.
+        self.catalog = ConversationHistory(
+            sessions if sessions is not None else UnifiedSessionStore(enabled=False),
+            self.uploads,
+        )
 
         calendar = build_calendar(self.settings)
         self.calendar: Any = False if calendar is False else calendar
@@ -419,6 +397,7 @@ class DesktopRuntime:
             emitter=self._on_outbound if self.streaming else None,
             max_steps=self.settings.limits.max_steps,
             max_turns=self.settings.limits.max_turns,
+            max_history_messages=self.settings.limits.max_history_messages,
             max_tool_result_chars=self.settings.limits.max_tool_result_chars,
             tool_timeout=self.settings.limits.tool_timeout,
             provider_retries=self.settings.limits.provider_retries,
@@ -501,7 +480,7 @@ class DesktopRuntime:
     def cancel(self, session_id: str | None = None) -> bool:
         with self._lock:
             self._cancelled.add(UNIFIED_SESSION_ID)
-        stopped = self.handler.cancel(UNIFIED_SESSION_KEY)
+        stopped = self.handler.cancel()
         cancel = getattr(self.approvals, "cancel", None)
         if callable(cancel):
             stopped = cancel(UNIFIED_SESSION_ID) or stopped

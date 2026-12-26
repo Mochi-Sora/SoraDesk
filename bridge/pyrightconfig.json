@@ -3,6 +3,6 @@
   "venvPath": "../../SoraAgent",
   "venv": ".venv",
   "extraPaths": ["../../SoraAgent"],
-  "pythonVersion": "3.10",
+  "pythonVersion": "3.11",
   "typeCheckingMode": "standard"
 }

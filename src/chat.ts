@@ -78,15 +78,38 @@ export class ChatController {
     return this.activeTurnId !== null;
   }
 
+  /** Clear the visible transcript (used when switching machine/profile). */
+  reset(): void {
+    this.messages = [];
+    this.buffers.clear();
+    this.activeTurnId = null;
+    this.openBoxes.clear();
+    releasePreviews();
+    this.publish();
+  }
+
   /** Load the unified conversation transcript from the bridge. */
   async loadHistory(): Promise<void> {
     if (this.loadingHistory) return;
     this.loadingHistory = true;
     try {
-      const result = await this.client.request<ChatHistoryResult>("chat.history", {
-        limit: 100,
-      });
-      this.messages = this.foldHistory(result.messages ?? []);
+      const collected: HistoryMessage[] = [];
+      let before: string | null = null;
+      for (let page = 0; page < 20; page += 1) {
+        const result: ChatHistoryResult = await this.client.request<ChatHistoryResult>(
+          "chat.history",
+          {
+            limit: 500,
+            before,
+          },
+        );
+        const batch = result.messages ?? [];
+        collected.unshift(...batch);
+        const next: string | null = result.next_cursor ?? null;
+        if (!next || next === before) break;
+        before = next;
+      }
+      this.messages = this.foldHistory(collected);
       this.buffers.clear();
       this.activeTurnId = null;
       this.openBoxes.clear();

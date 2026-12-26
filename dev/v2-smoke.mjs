@@ -133,7 +133,7 @@ try {
     PYTHONPATH: path.join(ROOT, "bridge"),
     SORA_DESKTOP_ROOT: path.join(tmp, "desktop"),
     SORA_DESKTOP_RUN_ROOT: path.join(tmp, "run"),
-    SORA_SESSIONS_ROOT: path.join(tmp, "sessions"),
+    SORA_SESSION_ROOT: path.join(tmp, "session"),
     SORA_CALENDAR_DB: path.join(tmp, "calendar.db"),
     SORA_DELEGATIONS_ROOT: path.join(tmp, "delegations"),
     SORA_PROVIDER: "mock",

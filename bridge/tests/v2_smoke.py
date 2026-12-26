@@ -25,7 +25,7 @@ _TMP = tempfile.TemporaryDirectory(prefix="soradsk-v2-smoke-")
 TMP = Path(_TMP.name)
 os.environ["SORA_DESKTOP_ROOT"] = str(TMP / "desktop")
 os.environ["SORA_DESKTOP_RUN_ROOT"] = str(TMP / "run")
-os.environ["SORA_SESSIONS_ROOT"] = str(TMP / "sessions")
+os.environ["SORA_SESSION_ROOT"] = str(TMP / "session")
 os.environ["SORA_CALENDAR_DB"] = str(TMP / "calendar.db")
 os.environ["SORA_PROVIDER"] = "mock"
 os.environ["SORA_TOOLS"] = "demo"
@@ -233,15 +233,53 @@ async def _loopback_session() -> None:
             check("history session id", history["result"]["session_id"] == "main")
             check("history has messages", bool(history["result"]["messages"]))
             compat_list = await client.request("sessions.list", {"limit": 50})
-            ids = [item["id"] for item in compat_list["result"]["sessions"]]
-            check("compat session listed", ids == ["main"], repr(ids))
+            check("sessions.list removed", compat_list["ok"] is False)
+            check(
+                "sessions.list unsupported",
+                compat_list["error"]["code"] == "core.unsupported",
+                compat_list["error"]["code"],
+            )
             compat_history = await client.request(
                 "sessions.history", {"session_id": "main", "limit": 100}
             )
+            check("sessions.history removed", compat_history["ok"] is False)
             check(
-                "compat history has messages",
-                bool(compat_history["result"]["messages"]),
+                "sessions.history unsupported",
+                compat_history["error"]["code"] == "core.unsupported",
+                compat_history["error"]["code"],
             )
+
+            print("v2 history follows the unified file")
+            history_path = TMP / "session" / "history.json"
+            check("history file written by the turn", history_path.is_file())
+            record = {
+                "version": 2,
+                "session_id": "main",
+                "updated_at": "2026-01-01T00:00:01+00:00",
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": "written on another machine",
+                        "ts": "2026-01-01T00:00:00+00:00",
+                    },
+                    {
+                        "role": "assistant",
+                        "content": "acknowledged",
+                        "ts": "2026-01-01T00:00:01+00:00",
+                    },
+                ],
+            }
+            history_path.write_text(json.dumps(record), encoding="utf-8")
+            reread = await client.request("chat.history", {"limit": 100})
+            check("external history session id", reread["result"]["session_id"] == "main")
+            texts = [item["text"] for item in reread["result"]["messages"]]
+            check(
+                "external history visible",
+                texts[-2:] == ["written on another machine", "acknowledged"],
+                repr(texts),
+            )
+            stamps = [item["ts"] for item in reread["result"]["messages"]]
+            check("external history timestamps", stamps[-1] == 1767225601000, repr(stamps))
 
             print("v2 read-only views")
             memory = await client.request("memory.stats", {})

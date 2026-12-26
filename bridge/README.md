@@ -119,7 +119,7 @@ no SoraAgent config found; using desktop defaults (local features on, provider=m
 | `~/.sora_agent/desktop/media/` | uploaded files and the unified attachment index |
 | `~/.sora_agent/desktop/desktop.log` | daemon log |
 | `~/.sora_agent/run/desktop.json` | run state read by the Tauri shell |
-| `~/.sora_agent/sessions/` | SoraAgent's unified conversation store (read/write) |
+| `~/.sora_agent/session/` | SoraAgent's unified conversation (`history.json`, read/write via SoraAgent's store) |
 
 ## Protocol notes
 

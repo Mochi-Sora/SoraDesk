@@ -119,7 +119,6 @@ V2_ERROR_CODES = {
     "bad_request": "core.bad_request",
     "unsupported": "core.unsupported",
     "busy": "chat.busy",
-    "no_session": "sessions.not_found",
     "no_turn": "chat.no_turn",
     "no_approval": "chat.no_approval",
     "no_attachment": "media.not_found",
@@ -273,7 +272,7 @@ class Client:
         if flush:
             try:
                 await asyncio.wait_for(self.outbox.join(), timeout=1.0)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 log.debug("timed out flushing the outbound queue")
         self.outbox.put_nowait(None)
         try:
@@ -483,7 +482,7 @@ class Bridge:
                 raw = await asyncio.wait_for(websocket.recv(), timeout=remaining)
             else:
                 raw = await websocket.recv()
-        except asyncio.TimeoutError:
+        except TimeoutError:
             await client.close(CLOSE_HELLO_TIMEOUT, "hello timeout")
             return None
         except ConnectionClosed:
@@ -586,13 +585,6 @@ class Bridge:
         self._v2_register("chat.interrupt", self._v2_interrupt)
         self._v2_register("chat.approve", self._v2_approve)
         self._v2_register("chat.deny", self._v2_deny)
-        # Deprecated compatibility shims for older clients.
-        self._v2_register(
-            "sessions.list", self._v2_sessions_list, scopes={SCOPE_CHAT_READ}
-        )
-        self._v2_register(
-            "sessions.history", self._v2_sessions_history, scopes={SCOPE_CHAT_READ}
-        )
         self._v2_register("memory.stats", self._v2_memory_stats)
         self._v2_register("specialists.list", self._v2_specialists_list)
         self._v2_register("specialists.set_status", self._v2_specialist_set_status)
@@ -685,19 +677,6 @@ class Bridge:
         except BridgeError as exc:
             raise self._v2_error(exc) from exc
 
-    async def _v2_sessions_list(
-        self, _session: V2Session, _params: dict[str, Any]
-    ) -> dict[str, Any]:
-        meta = await asyncio.get_running_loop().run_in_executor(
-            self.executor, self.runtime.catalog.meta
-        )
-        return {"sessions": [meta], "next_cursor": None}
-
-    async def _v2_sessions_history(
-        self, session: V2Session, params: dict[str, Any]
-    ) -> dict[str, Any]:
-        # Deprecated shim: `session_id` is accepted and ignored.
-        return await self._v2_chat_history(session, params)
 
     async def _v2_memory_stats(
         self, _session: V2Session, _params: dict[str, Any]

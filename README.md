@@ -7,7 +7,7 @@
 <p align="center"><strong>SoraAgent, on your desktop and phone.</strong></p>
 
 <p align="center">
-  <a href="https://github.com/Mochi-Sora/SoraDesk/releases"><img src="https://img.shields.io/badge/version-0.3.2-1f6feb" alt="Version 0.3.2"></a>
+  <a href="https://github.com/Mochi-Sora/SoraDesk/releases"><img src="https://img.shields.io/badge/version-0.3.3-1f6feb" alt="Version 0.3.3"></a>
   <a href="https://tauri.app/"><img src="https://img.shields.io/badge/Tauri-v2-24c8db" alt="Tauri v2"></a>
   <a href="https://github.com/Mochi-Sora/SoraDesk/releases"><img src="https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux%20%7C%20iOS%20%7C%20Android-555" alt="macOS, Windows, Linux, iOS, Android"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--only-2ea44f" alt="AGPL-3.0-only"></a>
@@ -23,7 +23,7 @@
 
 **SoraDesk is the native client for [SoraAgent](https://github.com/Mochi-Sora/SoraAgent) on desktop and mobile.** It gives a local or remote SoraAgent runtime a real window or phone app: streaming chat over one unified conversation, Specialists, calendar, memories, attachments, voice notes, approvals, and settings — over a direct local connection, a supervised SSH tunnel, or opt-in direct IP.
 
-> **Status:** v0.3.2 is published for desktop, and the same Tauri v2 project ships iOS and Android targets. SoraDesk is a **client**, not a standalone agent: it needs SoraAgent **0.5.6+** and the matching `sora-desktop` bridge 0.3.2+. Mobile builds have been verified on iOS Simulator and Android Emulator; signed iOS/Android store builds and physical-device validation are still pending. Desktop updater artifacts are signed; macOS and Windows installers are unsigned, so first launch may show a Gatekeeper or SmartScreen warning.
+> **Status:** v0.3.3 is published for desktop, and the same Tauri v2 project ships iOS and Android targets. SoraDesk is a **client**, not a standalone agent: it needs SoraAgent **0.5.7+** and the matching `sora-desktop` bridge 0.3.3+. Mobile builds have been verified on iOS Simulator and Android Emulator; signed iOS/Android store builds and physical-device validation are still pending. Desktop updater artifacts are signed; macOS and Windows installers are unsigned, so first launch may show a Gatekeeper or SmartScreen warning.
 
 ## At a glance
 
@@ -62,7 +62,7 @@
 ## Why SoraDesk
 
 - **One protocol, three connections.** Sora Protocol v2 over local loopback, supervised SSH, or opt-in direct IP; no duplicated agent state.
-- **v2 all the way down.** SoraDesk 0.3.2 speaks Sora Protocol v2 only; the v1 wire path was removed with SoraAgent 0.4.4.
+- **v2 all the way down.** SoraDesk 0.3.3 speaks Sora Protocol v2 only; the v1 wire path was removed with SoraAgent 0.4.4.
 - **Observable by design.** The bridge publishes the v2 `events.subscribe` `chat` topic, so companions can follow activity with the `observe` scope without chat access.
 - **Framework updates built in.** Update SoraAgent from Settings; the local or remote bridge restarts into the new framework and the app reconnects.
 - **Chat that streams and asks.** Tool chips, file-edit previews, human approvals, stop/interrupt, and queued drafts.
@@ -74,7 +74,7 @@
 ## Download
 
 Get the latest build from [GitHub Releases](https://github.com/Mochi-Sora/SoraDesk/releases/latest).
-v0.3.2 ships a universal macOS `.dmg`, a Windows NSIS installer, and Linux
+v0.3.3 ships a universal macOS `.dmg`, a Windows NSIS installer, and Linux
 `.AppImage`, `.deb`, and `.rpm` packages, plus Android APK/AAB builds on tagged
 releases (and a signed iOS IPA when Apple signing secrets are configured). Desktop
 updater artifacts are signed; the macOS and Windows installers are unsigned for now.
@@ -275,7 +275,9 @@ Design rules:
 
 Bridge files live under `~/.sora_agent/desktop/` (config, pairing ledger, media, log), and
 run-state is `~/.sora_agent/run/desktop.json`. The conversation is SoraAgent's own unified
-session record under `~/.sora_agent/sessions/` (`desktop:main`).
+session record at `~/.sora_agent/session/history.json` (`paths.session_root` /
+`SORA_SESSION_ROOT`); SoraDesk reads it fresh on every `chat.history` request and reloads the
+transcript on each connect.
 
 ## Attachments
 
@@ -321,13 +323,13 @@ the repository. Release notes are in [CHANGELOG.md](CHANGELOG.md). The tag workf
 notarizes macOS when the Apple secrets are present, signs Windows when the Authenticode
 secrets are present, and uploads `latest.json`. Mobile releases build an Android
 APK/AAB and, when Apple signing secrets are configured, a signed iOS IPA; mobile app
-updates are delivered through the App Store and Google Play. v0.3.2 was published
+updates are delivered through the App Store and Google Play. v0.3.3 was published
 without Apple notarization or Windows Authenticode, so those desktop installers are
 unsigned; the updater packages are signed. See [`docs/release.md`](docs/release.md).
 
 ## Not done yet
 
-- macOS notarization and Windows Authenticode are not configured yet. The v0.3.2
+- macOS notarization and Windows Authenticode are not configured yet. The v0.3.3
   installers are unsigned; Gatekeeper and SmartScreen will warn on first launch — see
   [`docs/release.md`](docs/release.md).
 - A signed follow-up release is planned once the Apple and Windows certificates are

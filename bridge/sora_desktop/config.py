@@ -7,7 +7,7 @@ import os
 import tempfile
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -129,7 +129,7 @@ def write_run_state(
         "pid": os.getpid(),
         "host": host,
         "launch_mode": launch_mode,
-        "started_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "started_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "log_path": str(log_path),
     }
     _atomic_write(STATE_PATH, json.dumps(payload, indent=2) + "\n", mode=0o600)

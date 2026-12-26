@@ -122,6 +122,7 @@ jobs:
             SoraDesk is a native Tauri v2 client for the SoraAgent runtime on desktop and mobile.
 
             - Chat, specialists, calendar, memories, and settings
+            - **Single-session history:** the bridge reads SoraAgent's `~/.sora_agent/session/history.json` fresh on every `chat.history`, and the client reloads the full transcript on every connect and profile switch
             - **Sora Protocol v2 only:** `auto`/v1 profile switches are gone; the bridge rejects v1 frames
             - **Update SoraAgent** from Settings → Local desktop bridge: runs `sora update`, then restarts the bridge so the new framework loads
             - **Update remote SoraAgent** for SSH and direct-IP profiles: the bridge updates SoraAgent and restarts, and SoraDesk reconnects automatically
@@ -132,9 +133,9 @@ jobs:
             - Streaming replies, tool approvals, attachments, and voice notes
             - **iOS and Android targets:** responsive mobile shell, in-app `russh` SSH tunnels, direct `wss://` profiles, and Keychain/Keystore-backed token and key storage
             - Signed updater artifacts for in-app desktop updates
-            - **Upgrade note:** SoraDesk 0.3.2 requires SoraAgent 0.5.6+ and the matching `sora-desktop` bridge 0.3.2+
+            - **Upgrade note:** SoraDesk 0.3.3 requires SoraAgent 0.5.7+ and the matching `sora-desktop` bridge 0.3.3+
 
-            **Requirements:** SoraAgent 0.5.6+ and the matching `sora-desktop` bridge 0.3.2+. See the README for setup.
+            **Requirements:** SoraAgent 0.5.7+ and the matching `sora-desktop` bridge 0.3.3+. See the README for setup.
 
             ### Install
 

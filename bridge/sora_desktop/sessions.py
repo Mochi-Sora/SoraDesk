@@ -1,10 +1,11 @@
 """Read SoraAgent's unified conversation for the SoraDesk bridge.
 
-SoraAgent persists one unified conversation record (``UNIFIED_SESSION_KEY``) and
-deliberately stores no per-message timestamps or titles.  The bridge therefore
-derives presentation metadata: the title comes from the first user message,
-timestamps from the file's modification time, and attachment records from the
-media sidecar index.  Nothing here writes to SoraAgent's store.
+SoraAgent persists one unified conversation record at
+``<session root>/history.json`` (default ``~/.sora_agent/session/history.json``).
+The bridge reads that single file fresh on every ``chat.history`` request and
+derives presentation metadata (timestamps fall back only for old records that
+predate stored timestamps; attachments come from the media sidecar index).
+Nothing here writes to SoraAgent's store.
 """
 
 from __future__ import annotations
@@ -14,21 +15,19 @@ import binascii
 import hashlib
 import time
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from sora_agent.channels import sessions as _sessions_module
-from sora_agent.channels.sessions import SessionStore
-from sora_agent.providers import Message
+from sora_agent.channels.sessions import (
+    UNIFIED_SESSION_ID,
+    UNIFIED_SESSION_KEY,
+    SessionEntry,
+    UnifiedSessionStore,
+)
 
 from .media import UploadStore
 from .media import public as public_attachment
-
-CHANNEL = "desktop"
-#: Shared with SoraAgent 0.5.6+; older agents accept the same keyed store.
-UNIFIED_SESSION_KEY = getattr(_sessions_module, "UNIFIED_SESSION_KEY", "desktop:main")
-UNIFIED_SESSION_ID = "main"
-_TITLE_CHARS = 80
 
 
 @dataclass(frozen=True)
@@ -39,13 +38,15 @@ class ConversationRecord:
     path: Path
     created_at: int
     updated_at: int
-    messages: list[Message]
+    entries: list[SessionEntry]
 
 
 class ConversationHistory:
-    """Read the unified conversation from a ``SessionStore``."""
+    """Read the one unified conversation from a ``UnifiedSessionStore``."""
 
-    def __init__(self, store: SessionStore, uploads: UploadStore | None = None) -> None:
+    def __init__(
+        self, store: UnifiedSessionStore, uploads: UploadStore | None = None
+    ) -> None:
         self.store = store
         self.uploads = uploads
 
@@ -54,7 +55,7 @@ class ConversationHistory:
         return self.store.root
 
     def record(self) -> ConversationRecord:
-        path = self.store.path(UNIFIED_SESSION_KEY)
+        path = self.store.path()
         now = int(time.time() * 1000)
         try:
             stat = path.stat()
@@ -70,20 +71,8 @@ class ConversationHistory:
             path=path,
             created_at=created_at,
             updated_at=updated_at,
-            messages=self.store.load(UNIFIED_SESSION_KEY),
+            entries=self.store.entries(),
         )
-
-    def meta(self) -> dict[str, Any]:
-        record = self.record()
-        visible = _visible(record.messages)
-        return {
-            "id": UNIFIED_SESSION_ID,
-            "title": _title(visible),
-            "created_at": record.created_at,
-            "updated_at": record.updated_at,
-            "message_count": len(visible),
-            "source": CHANNEL,
-        }
 
     def history(
         self,
@@ -92,7 +81,7 @@ class ConversationHistory:
         before: str | None = None,
     ) -> dict[str, Any]:
         record = self.record()
-        visible = _visible(record.messages)
+        visible = _visible(record.entries)
         capped = max(1, min(500, int(limit)))
         if before:
             # The cursor is an offset into the visible transcript; the bridge
@@ -102,19 +91,20 @@ class ConversationHistory:
             end = len(visible)
         start = max(0, end - capped)
         window = visible[start:end]
-        attachments = self._attachment_map(record, visible, window, start)
+        attachments = self._attachment_map(record, window, start)
         messages = []
-        for index, message in enumerate(window, start=start):
-            entry: dict[str, Any] = {
+        for index, entry in enumerate(window, start=start):
+            message = entry.message
+            item: dict[str, Any] = {
                 "message_id": _message_id(record.key, index),
                 "role": message.role,
                 "text": message.content,
-                "ts": _timestamp(record, index, len(visible)),
+                "ts": _timestamp(record, entry, index, len(visible)),
             }
             records = attachments.get(index)
             if records:
-                entry["attachments"] = records
-            messages.append(entry)
+                item["attachments"] = records
+            messages.append(item)
         return {
             "session_id": UNIFIED_SESSION_ID,
             "messages": messages,
@@ -128,8 +118,7 @@ class ConversationHistory:
     def _attachment_map(
         self,
         record: ConversationRecord,
-        visible: list[Message],
-        window: list[Message],
+        window: list[SessionEntry],
         start: int,
     ) -> dict[int, list[dict[str, Any]]]:
         if self.uploads is None:
@@ -154,7 +143,8 @@ class ConversationHistory:
                 groups.append([entry])
         mapped: dict[int, list[dict[str, Any]]] = {}
         used: set[int] = set()
-        for offset, message in enumerate(window):
+        for offset, item in enumerate(window):
+            message = item.message
             if message.role != "user":
                 continue
             index = start + offset
@@ -173,29 +163,13 @@ class ConversationHistory:
         return mapped
 
 
-#: Backwards-compatible alias for older imports.
-SessionCatalog = ConversationHistory
-
-
-def _visible(messages: list[Message]) -> list[Message]:
+def _visible(entries: list[SessionEntry]) -> list[SessionEntry]:
     return [
-        message
-        for message in messages
-        if message.role == "user"
-        or (message.role == "assistant" and message.content.strip())
+        entry
+        for entry in entries
+        if entry.message.role == "user"
+        or (entry.message.role == "assistant" and entry.message.content.strip())
     ]
-
-
-def _title(messages: list[Message]) -> str:
-    for message in messages:
-        if message.role != "user":
-            continue
-        text = " ".join(message.content.split())
-        if text:
-            if len(text) > _TITLE_CHARS:
-                return text[: _TITLE_CHARS - 1].rstrip() + "…"
-            return text
-    return "New conversation"
 
 
 def _message_id(key: str, index: int) -> str:
@@ -203,7 +177,30 @@ def _message_id(key: str, index: int) -> str:
     return f"h-{digest}"
 
 
-def _timestamp(record: ConversationRecord, index: int, count: int) -> int:
+def _entry_ms(ts: str) -> int | None:
+    text = str(ts or "").strip()
+    if not text:
+        return None
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        moment = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    return int(moment.timestamp() * 1000)
+
+
+def _timestamp(
+    record: ConversationRecord,
+    entry: SessionEntry,
+    index: int,
+    count: int,
+) -> int:
+    parsed = _entry_ms(entry.ts)
+    if parsed is not None:
+        return parsed
     if count <= 1:
         return record.updated_at
     spaced = record.updated_at - (count - 1 - index) * 1000

@@ -13,7 +13,7 @@ import string
 import threading
 import time
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -340,4 +340,4 @@ def _as_float(value: object) -> float:
 def format_timestamp(value: float) -> str:
     if value <= 0:
         return "unknown"
-    return datetime.fromtimestamp(value, timezone.utc).astimezone().strftime("%Y-%m-%d %H:%M")
+    return datetime.fromtimestamp(value, UTC).astimezone().strftime("%Y-%m-%d %H:%M")

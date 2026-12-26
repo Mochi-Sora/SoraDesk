@@ -2,6 +2,27 @@
 
 All notable changes to SoraDesk are documented here.
 
+## [0.3.3] - 2026-12-26
+
+### Changed
+
+- **Single-session history folder:** the bridge reads SoraAgent's unified
+  conversation from `~/.sora_agent/session/history.json`
+  (`paths.session_root` / `SORA_SESSION_ROOT`) fresh on every `chat.history`
+  request, so changes made on another machine or surface appear without a
+  reconnect. History paginates up to 500 messages per page and carries stored
+  per-message timestamps.
+- **Full history reload:** the client fetches the complete unified transcript
+  (paginating through `chat.history`) on every connect and after switching the
+  active profile, clearing the old transcript first.
+- **Requires SoraAgent 0.5.7+** for the `history.json` file; the bridge still
+  reads older `desktop:main` records when pointed at a legacy session file.
+- **Removed shims:** the bridge no longer registers `sessions.list` or
+  `sessions.history` (requests fail with `core.unsupported`), matching
+  SoraAgent's protocol spec 2.2.0.
+- **Python 3.11 tooling:** the bridge's Pyright and Ruff settings now target
+  Python 3.11, matching `requires-python` (fixes `datetime.UTC` diagnostics).
+
 ## [0.3.2] - 2026-12-26
 
 ### Changed

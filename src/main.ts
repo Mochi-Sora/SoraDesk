@@ -167,6 +167,7 @@ const actions: Actions = {
       return;
     }
     try {
+      chat.reset();
       await client.connect(profile);
     } catch (error) {
       toast(`connect failed: ${errorText(error)}`, "error");
@@ -310,6 +311,7 @@ const actions: Actions = {
   },
   async setActiveProfile(id) {
     const profiles = await setActiveProfileRequest(id);
+    chat.reset();
     store.set({ profiles });
   },
   async forgetToken(profileId) {
