@@ -15,7 +15,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - platform: macos-latest
+          # Intel image: the arm64 `macos-latest` pool is capacity-constrained and
+          # cancels queued release jobs; universal builds work on either runner.
+          - platform: macos-15-intel
             args: --target universal-apple-darwin
             rust_targets: aarch64-apple-darwin,x86_64-apple-darwin
           - platform: ubuntu-22.04
@@ -90,7 +92,7 @@ jobs:
           Write-Host "Imported Windows signing certificate $($cert.Thumbprint)."
 
       - name: Configure Apple signing
-        if: matrix.platform == 'macos-latest'
+        if: matrix.platform == 'macos-15-intel'
         env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
@@ -252,7 +254,7 @@ jobs:
   ios:
     name: iOS release
     needs: publish
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     permissions:
       contents: write
     env:
