@@ -226,7 +226,6 @@ export function decodeBase64(data: string): Uint8Array<ArrayBuffer> {
  */
 export async function fetchAttachmentBytes(
   client: Client,
-  sessionId: string,
   attachment: AttachmentMeta,
 ): Promise<string | null> {
   if (!FETCHABLE_KINDS.has(attachment.kind)) return null;
@@ -243,7 +242,7 @@ export async function fetchAttachmentBytes(
   try {
     const result = await client.request<MediaFetchResult>(
       "media.fetch",
-      { session_id: sessionId, attachment_id: attachment.attachment_id },
+      { attachment_id: attachment.attachment_id },
       FETCH_TIMEOUT_MS,
     );
     const blob = new Blob([decodeBase64(asString(result.data))], {

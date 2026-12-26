@@ -183,8 +183,7 @@ def _hello(token: str | None = None, product: str = "soradesk") -> dict[str, Any
             "core.ping",
             "chat.send",
             "chat.streaming",
-            "sessions.list",
-            "sessions.history",
+            "chat.history",
             "memory.stats",
             "calendar.list",
             "specialists.list",
@@ -217,10 +216,9 @@ async def _loopback_session() -> None:
             check("ping server time", isinstance(ping["result"]["server_time"], int))
 
             print("v2 turn")
-            sent = await client.request(
-                "chat.send", {"session_id": None, "text": "hello from v2"}
-            )
+            sent = await client.request("chat.send", {"text": "hello from v2"})
             session_id = sent["result"]["session_id"]
+            check("unified session id", session_id == "main", session_id)
             turn_id = sent["result"]["turn_id"]
             turn = await client.collect_turn(turn_id)
             user_echo = next(
@@ -230,14 +228,20 @@ async def _loopback_session() -> None:
             check("turn completed", turn["end"]["status"] == "completed")
             check("assistant text", bool(turn["text"].strip()))
 
-            print("v2 sessions")
-            listed = await client.request("sessions.list", {"limit": 50})
-            ids = [item["id"] for item in listed["result"]["sessions"]]
-            check("session listed", session_id in ids)
-            history = await client.request(
-                "sessions.history", {"session_id": session_id, "limit": 100}
-            )
+            print("v2 history")
+            history = await client.request("chat.history", {"limit": 100})
+            check("history session id", history["result"]["session_id"] == "main")
             check("history has messages", bool(history["result"]["messages"]))
+            compat_list = await client.request("sessions.list", {"limit": 50})
+            ids = [item["id"] for item in compat_list["result"]["sessions"]]
+            check("compat session listed", ids == ["main"], repr(ids))
+            compat_history = await client.request(
+                "sessions.history", {"session_id": "main", "limit": 100}
+            )
+            check(
+                "compat history has messages",
+                bool(compat_history["result"]["messages"]),
+            )
 
             print("v2 read-only views")
             memory = await client.request("memory.stats", {})
@@ -263,7 +267,6 @@ async def _loopback_session() -> None:
             sent = await client.request(
                 "chat.send",
                 {
-                    "session_id": session_id,
                     "text": "",
                     "attachments": [attachment_id],
                 },
@@ -272,7 +275,7 @@ async def _loopback_session() -> None:
             check("attachment turn completed", media_turn["end"]["status"] == "completed")
             fetched = await client.request(
                 "media.fetch",
-                {"session_id": session_id, "attachment_id": attachment_id},
+                {"attachment_id": attachment_id},
             )
             check(
                 "fetched bytes match",
@@ -307,8 +310,8 @@ async def _pairing_session() -> None:
 
             paired = await client.request("core.hello", _hello(token=token))
             check("paired after approval", paired["result"]["auth"]["paired"] is True)
-            listed = await client.request("sessions.list", {"limit": 10})
-            check("paired request works", isinstance(listed["result"]["sessions"], list))
+            history = await client.request("chat.history", {"limit": 10})
+            check("paired request works", isinstance(history["result"]["messages"], list))
     finally:
         await _stop_bridge(bridge, task)
 
@@ -334,9 +337,7 @@ async def _observer_session() -> None:
                 )
                 check("subscribed to chat", bool(subscribed["result"]["subscription_id"]))
 
-                sent = await owner.request(
-                    "chat.send", {"session_id": None, "text": "observe me"}
-                )
+                sent = await owner.request("chat.send", {"text": "observe me"})
                 turn_id = sent["result"]["turn_id"]
 
                 delta = await observer.wait_event(

@@ -2,7 +2,7 @@
 // translates between these shapes and the v2 envelope. Both transports and every
 // view go through this module.
 
-export const APP_VERSION = "0.3.1";
+export const APP_VERSION = "0.3.2";
 
 export type RequestType =
   | "hello"
@@ -10,8 +10,7 @@ export type RequestType =
   | "media.upload"
   | "media.fetch"
   | "turn.interrupt"
-  | "sessions.list"
-  | "sessions.history"
+  | "chat.history"
   | "memory.stats"
   | "calendar.list"
   | "specialists.list"
@@ -34,8 +33,7 @@ export type EventType =
   | "file_edit"
   | "progress"
   | "approval"
-  | "turn.end"
-  | "session.updated";
+  | "turn.end";
 
 export interface RequestFrame {
   id: string;
@@ -136,16 +134,7 @@ export interface HelloResult {
   features?: string[];
 }
 
-// --- sessions / calendar / memory ---------------------------------------------
-
-export interface SessionMeta {
-  id: string;
-  title: string;
-  created_at: number;
-  updated_at: number;
-  message_count: number;
-  source?: string;
-}
+// --- history / calendar / memory -------------------------------------------
 
 export interface HistoryTool {
   name: string;
@@ -171,12 +160,7 @@ export interface HistoryMessage {
   attachments?: AttachmentMeta[];
 }
 
-export interface SessionsListResult {
-  sessions: SessionMeta[];
-  next_cursor?: string | null;
-}
-
-export interface SessionsHistoryResult {
+export interface ChatHistoryResult {
   session_id: string;
   messages: HistoryMessage[];
   next_cursor?: string | null;
@@ -344,13 +328,6 @@ export interface TurnEndPayload {
   turn_id: string;
   status: string;
   error?: string;
-}
-
-export interface SessionUpdatedPayload {
-  session_id: string;
-  title?: string;
-  updated_at: number;
-  message_count?: number;
 }
 
 export interface ChatSendResult {

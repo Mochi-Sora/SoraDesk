@@ -4,7 +4,7 @@ A local WebSocket bridge that exposes a **SoraAgent** runtime to the SoraDesk
 Tauri client using Sora Protocol v2 only.
 
 The bridge is a thin adapter, not a second agent: it builds SoraAgent's own
-provider, tools, memory, identity, calendar, sessions, and `ChatHandler`, then
+provider, tools, memory, identity, calendar, the unified conversation store, and `ChatHandler`, then
 translates the handler's cumulative stream snapshots into protocol `delta`
 events and one authoritative `message` per segment. Streaming is enabled by
 default; when it is disabled or the provider cannot stream, the bridge sends a
@@ -18,16 +18,16 @@ bridge's `DeviceLedger`, and events are delivered to `events.subscribe`
 subscribers. The v1 wire path was removed with SoraAgent 0.4.4; a v1 frame is
 rejected with `core.protocol_mismatch` and close code 4400.
 
-Tests: `tests/v2_smoke.py` covers the handshake, chat, sessions, media,
+Tests: `tests/v2_smoke.py` covers the handshake, chat, history, media,
 read-only views, pairing, and a live SoraAvatar-style observer on a real
 `websockets` client. The client translation is covered by
 [`../dev/v2-smoke.mjs`](../dev/v2-smoke.mjs).
 
 ## Observers and plugins
 
-The bridge declares the `chat` and `sessions` topics and publishes every turn into
+The bridge declares the `chat` topic (older bridges also declared `sessions`) and publishes every turn into
 the v2 event hub, so any paired client with the `observe` scope can subscribe with
-`events.subscribe` and follow activity without owning a session. The
+`events.subscribe` and follow activity without owning a turn. The
 `soraavatar` product is capped to `observe`; the owning client is excluded from
 its own fan-out.
 
@@ -99,7 +99,7 @@ sora-desktop pairing revoke <token-prefix>
 
 If `~/.sora_agent/config.json` does not exist, the bridge does not fall back to
 the bare legacy gateway defaults. It starts with desktop defaults instead:
-memory, identity, files, sessions, clock/calendar, and streaming are enabled,
+memory, identity, files, the unified conversation, clock/calendar, and streaming are enabled,
 the provider stays `mock`, and the demo order tools stay off. This keeps the
 Memories and identity views meaningful before setup, without pretending a real
 model is configured. Run `sora setup` to write a config and choose a provider.
@@ -116,10 +116,10 @@ no SoraAgent config found; using desktop defaults (local features on, provider=m
 |---|---|
 | `~/.sora_agent/desktop/config.json` | bridge host, port, limits, streaming, progress |
 | `~/.sora_agent/desktop/pairing.json` | paired devices and live pairing codes |
-| `~/.sora_agent/desktop/media/` | uploaded files and the session attachment index |
+| `~/.sora_agent/desktop/media/` | uploaded files and the unified attachment index |
 | `~/.sora_agent/desktop/desktop.log` | daemon log |
 | `~/.sora_agent/run/desktop.json` | run state read by the Tauri shell |
-| `~/.sora_agent/sessions/` | SoraAgent's conversation store (read/write) |
+| `~/.sora_agent/sessions/` | SoraAgent's unified conversation store (read/write) |
 
 ## Protocol notes
 
@@ -132,5 +132,5 @@ no SoraAgent config found; using desktop defaults (local features on, provider=m
 - `calendar.list` is read-only and backed by SoraAgent's local calendar.
 - `memory.stats` reports SoraAgent's `memory.doctor()` shape plus database and
   daily-store byte sizes.
-- One active turn per session; `turn.interrupt` cancels the running turn and
+- One active turn for the unified conversation; `turn.interrupt` cancels the running turn and
   denies any pending approval.

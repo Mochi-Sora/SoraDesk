@@ -21,6 +21,7 @@ from typing import Any
 from sora_agent import __version__ as SORA_VERSION
 from sora_agent.files import Attachment
 from sora_agent.protocol import clamp_int
+from sora_agent.protocol import v2 as _protocol_v2
 from sora_agent.protocol.v2 import (
     ERROR_UNAUTHORIZED as V2_ERROR_UNAUTHORIZED,
 )
@@ -28,7 +29,6 @@ from sora_agent.protocol.v2 import (
     SCOPE_CHAT,
     SCOPE_MEMORY_READ,
     SCOPE_OBSERVE,
-    SCOPE_SESSIONS_READ,
     SCOPE_UPDATE,
     DeviceToken,
     Limits,
@@ -63,18 +63,21 @@ from .errors import (
     ERROR_INTERNAL,
     ERROR_NO_APPROVAL,
     ERROR_NO_ATTACHMENT,
-    ERROR_NO_SESSION,
     ERROR_NO_TURN,
 )
 from .media import UploadError
 from .media import public as public_attachment
 from .runtime import DesktopRuntime, TurnOutcome
+from .sessions import UNIFIED_SESSION_ID
 
 log = logging.getLogger("sora_desktop.server")
 
 HELLO_TIMEOUT_S = 10.0
 PAIRING_POLL_S = 0.75
 MAX_ATTACHMENTS_PER_SEND = 24
+
+#: New in SoraAgent 0.5.6; older agents only know the `chat` scope.
+SCOPE_CHAT_READ = getattr(_protocol_v2, "SCOPE_CHAT_READ", SCOPE_CHAT)
 
 
 class BridgeError(Exception):
@@ -94,7 +97,7 @@ class RequestOutcome:
 
 
 BRIDGE_PAIRING_SCOPES = frozenset(
-    {SCOPE_CHAT, SCOPE_SESSIONS_READ, SCOPE_MEMORY_READ, SCOPE_UPDATE}
+    {SCOPE_CHAT, SCOPE_CHAT_READ, SCOPE_MEMORY_READ, SCOPE_UPDATE}
 )
 
 V2_EVENT_TYPES = {
@@ -107,7 +110,6 @@ V2_EVENT_TYPES = {
     "progress": "chat.progress",
     "approval": "chat.approval",
     "turn.end": "chat.turn.end",
-    "session.updated": "sessions.updated",
 }
 
 V2_ERROR_CODES = {
@@ -232,9 +234,6 @@ class _EventSink:
     def emit(self, event_type: str, payload: dict[str, Any]) -> None:
         raise NotImplementedError
 
-    def session_updated(self, payload: dict[str, Any]) -> None:
-        raise NotImplementedError
-
 
 class _V2EventSink(_EventSink):
     def __init__(self, bridge: Bridge, conn: V2Connection) -> None:
@@ -243,9 +242,6 @@ class _V2EventSink(_EventSink):
 
     def emit(self, event_type: str, payload: dict[str, Any]) -> None:
         self.bridge._emit_v2_event(self.conn, event_type, payload)
-
-    def session_updated(self, payload: dict[str, Any]) -> None:
-        self.emit("session.updated", payload)
 
 
 class Client:
@@ -348,7 +344,7 @@ class Bridge:
             ),
             token_store=self._v2_tokens,
             trust_loopback=True,
-            event_topics=("chat", "sessions"),
+            event_topics=("chat",),
             products={
                 "soradesk": ProductProfile(),
                 "soraavatar": ProductProfile(scopes=frozenset({SCOPE_OBSERVE})),
@@ -586,11 +582,17 @@ class Bridge:
 
     def _register_v2_handlers(self) -> None:
         self._v2_register("chat.send", self._v2_chat_send)
+        self._v2_register("chat.history", self._v2_chat_history, scopes={SCOPE_CHAT_READ})
         self._v2_register("chat.interrupt", self._v2_interrupt)
         self._v2_register("chat.approve", self._v2_approve)
         self._v2_register("chat.deny", self._v2_deny)
-        self._v2_register("sessions.list", self._v2_sessions_list)
-        self._v2_register("sessions.history", self._v2_sessions_history)
+        # Deprecated compatibility shims for older clients.
+        self._v2_register(
+            "sessions.list", self._v2_sessions_list, scopes={SCOPE_CHAT_READ}
+        )
+        self._v2_register(
+            "sessions.history", self._v2_sessions_history, scopes={SCOPE_CHAT_READ}
+        )
         self._v2_register("memory.stats", self._v2_memory_stats)
         self._v2_register("specialists.list", self._v2_specialists_list)
         self._v2_register("specialists.set_status", self._v2_specialist_set_status)
@@ -664,46 +666,38 @@ class Bridge:
     ) -> dict[str, Any]:
         return self._v2_call(lambda: self._resolve_approval(False, params).result)
 
-    async def _v2_sessions_list(
+    async def _v2_chat_history(
         self, _session: V2Session, params: dict[str, Any]
     ) -> dict[str, Any]:
         try:
-            limit = clamp_int(params.get("limit"), 50, 1, 200)
-            cursor = params.get("cursor")
+            limit = clamp_int(params.get("limit"), 100, 1, 500)
+            before = params.get("before")
+            if before is not None and not isinstance(before, str):
+                raise BridgeError(ERROR_BAD_REQUEST, "before must be a string or null")
             return await asyncio.get_running_loop().run_in_executor(
                 self.executor,
                 functools.partial(
-                    self.runtime.catalog.list,
+                    self.runtime.catalog.history,
                     limit=limit,
-                    cursor=cursor if isinstance(cursor, str) else None,
+                    before=before if isinstance(before, str) else None,
                 ),
             )
         except BridgeError as exc:
             raise self._v2_error(exc) from exc
 
-    async def _v2_sessions_history(
-        self, _session: V2Session, params: dict[str, Any]
+    async def _v2_sessions_list(
+        self, _session: V2Session, _params: dict[str, Any]
     ) -> dict[str, Any]:
-        try:
-            session_id = _require_string(params, "session_id")
-            limit = clamp_int(params.get("limit"), 100, 1, 500)
-            before = params.get("before")
-            result = await asyncio.get_running_loop().run_in_executor(
-                self.executor,
-                functools.partial(
-                    self.runtime.catalog.history,
-                    session_id,
-                    limit=limit,
-                    before=before if isinstance(before, str) else None,
-                ),
-            )
-            if result is None:
-                raise ProtocolError(
-                    "sessions.not_found", f"unknown session {session_id}"
-                )
-            return result
-        except BridgeError as exc:
-            raise self._v2_error(exc) from exc
+        meta = await asyncio.get_running_loop().run_in_executor(
+            self.executor, self.runtime.catalog.meta
+        )
+        return {"sessions": [meta], "next_cursor": None}
+
+    async def _v2_sessions_history(
+        self, session: V2Session, params: dict[str, Any]
+    ) -> dict[str, Any]:
+        # Deprecated shim: `session_id` is accepted and ignored.
+        return await self._v2_chat_history(session, params)
 
     async def _v2_memory_stats(
         self, _session: V2Session, _params: dict[str, Any]
@@ -795,15 +789,8 @@ class Bridge:
     def _chat_send(
         self, device_token: str, params: dict[str, Any], sink: _EventSink
     ) -> RequestOutcome:
-        raw_session = params.get("session_id")
-        if raw_session is None:
-            session_id = self.runtime.new_session_id()
-        elif isinstance(raw_session, str) and raw_session.strip():
-            session_id = raw_session.strip()
-            if self.runtime.session_key(session_id) is None:
-                raise BridgeError(ERROR_NO_SESSION, f"unknown session {session_id}")
-        else:
-            raise BridgeError(ERROR_BAD_REQUEST, "session_id must be a string or null")
+        # The conversation is unified; any client-supplied session_id is ignored.
+        session_id = UNIFIED_SESSION_ID
 
         text = params.get("text")
         if not isinstance(text, str):
@@ -834,8 +821,8 @@ class Bridge:
                     f"attachment {attachment_id} is unknown, expired, or not yours",
                 )
             records.append(record)
-        if session_id in self._active_turns:
-            raise BridgeError(ERROR_BUSY, "this session already has a running turn")
+        if self._active_turns.get(session_id):
+            raise BridgeError(ERROR_BUSY, "a turn is already running")
 
         if not text.strip():
             # SoraAgent stores the user content verbatim, and some providers
@@ -871,7 +858,6 @@ class Bridge:
             consumed.append(record)
 
         key = self.runtime.session_key(session_id)
-        assert key is not None
         turn_id = f"turn-{uuid.uuid4().hex[:12]}"
         message_id = f"msg-{uuid.uuid4().hex[:12]}"
         for record in consumed:
@@ -904,7 +890,10 @@ class Bridge:
         return RequestOutcome({"session_id": session_id, "turn_id": turn_id}, after)
 
     def _interrupt(self, params: dict[str, Any]) -> RequestOutcome:
-        session_id = _require_string(params, "session_id")
+        raw_session = params.get("session_id")
+        if raw_session is not None and not isinstance(raw_session, str):
+            raise BridgeError(ERROR_BAD_REQUEST, "session_id must be a string or null")
+        session_id = UNIFIED_SESSION_ID
         turn_id = _require_string(params, "turn_id")
         if self._active_turns.get(session_id) != turn_id:
             raise BridgeError(ERROR_NO_TURN, "that turn is not running")
@@ -997,11 +986,8 @@ class Bridge:
         return RequestOutcome(public_attachment(record))
 
     def _fetch(self, params: dict[str, Any]) -> RequestOutcome:
-        session_id = _require_string(params, "session_id")
         attachment_id = _require_string(params, "attachment_id")
-        key = self.runtime.session_key(session_id)
-        if key is None:
-            raise BridgeError(ERROR_NO_SESSION, f"unknown session {session_id}")
+        key = self.runtime.session_key()
         try:
             entry, data = self.runtime.uploads.fetch(key, attachment_id)
         except UploadError as exc:
@@ -1048,21 +1034,6 @@ class Bridge:
         if outcome.error:
             payload["error"] = outcome.error
         sink.emit("turn.end", payload)
-        try:
-            meta = await loop.run_in_executor(
-                self.executor, self.runtime.catalog.meta, session_id
-            )
-        except Exception:  # noqa: BLE001 - metadata is cosmetic
-            meta = None
-        if meta is not None:
-            sink.session_updated(
-                {
-                    "session_id": session_id,
-                    "title": meta["title"],
-                    "updated_at": meta["updated_at"],
-                    "message_count": meta["message_count"],
-                }
-            )
 
 
 def _require_string(params: dict[str, Any], name: str) -> str:
@@ -1076,8 +1047,8 @@ def _v2_event_name(event_type: str) -> str:
     return V2_EVENT_TYPES.get(event_type, f"chat.{event_type}")
 
 
-def _v2_topic(event_type: str) -> str:
-    return "sessions" if event_type.startswith("sessions.") else "chat"
+def _v2_topic(_event_type: str) -> str:
+    return "chat"
 
 
 def _peer_ip(websocket: ServerConnection) -> str:

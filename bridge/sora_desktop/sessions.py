@@ -1,10 +1,10 @@
-"""Read SoraAgent's on-disk conversation store as a desktop session catalog.
+"""Read SoraAgent's unified conversation for the SoraDesk bridge.
 
-SoraAgent persists one JSON file per ``session_key`` and deliberately stores no
-per-message timestamps or titles.  The bridge therefore derives presentation
-metadata: the title comes from the first user message, timestamps from the
-file's modification time, and attachment records from the media sidecar index.
-Nothing here writes to SoraAgent's store.
+SoraAgent persists one unified conversation record (``UNIFIED_SESSION_KEY``) and
+deliberately stores no per-message timestamps or titles.  The bridge therefore
+derives presentation metadata: the title comes from the first user message,
+timestamps from the file's modification time, and attachment records from the
+media sidecar index.  Nothing here writes to SoraAgent's store.
 """
 
 from __future__ import annotations
@@ -12,13 +12,12 @@ from __future__ import annotations
 import base64
 import binascii
 import hashlib
-import json
-import re
-from collections.abc import Iterator
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from sora_agent.channels import sessions as _sessions_module
 from sora_agent.channels.sessions import SessionStore
 from sora_agent.providers import Message
 
@@ -26,16 +25,16 @@ from .media import UploadStore
 from .media import public as public_attachment
 
 CHANNEL = "desktop"
-SESSION_PREFIX = f"{CHANNEL}:"
-_SAFE_ID = re.compile(r"^[A-Za-z0-9._-]{1,96}$")
+#: Shared with SoraAgent 0.5.6+; older agents accept the same keyed store.
+UNIFIED_SESSION_KEY = getattr(_sessions_module, "UNIFIED_SESSION_KEY", "desktop:main")
+UNIFIED_SESSION_ID = "main"
 _TITLE_CHARS = 80
 
 
 @dataclass(frozen=True)
-class SessionRecord:
-    """One persisted desktop conversation."""
+class ConversationRecord:
+    """The persisted unified conversation, with derived presentation metadata."""
 
-    id: str
     key: str
     path: Path
     created_at: int
@@ -43,8 +42,8 @@ class SessionRecord:
     messages: list[Message]
 
 
-class SessionCatalog:
-    """List and read the ``desktop:`` conversations in a ``SessionStore``."""
+class ConversationHistory:
+    """Read the unified conversation from a ``SessionStore``."""
 
     def __init__(self, store: SessionStore, uploads: UploadStore | None = None) -> None:
         self.store = store
@@ -54,54 +53,46 @@ class SessionCatalog:
     def root(self) -> Path:
         return self.store.root
 
-    def session_key(self, session_id: str) -> str | None:
-        clean = session_id.strip()
-        if not _SAFE_ID.match(clean):
-            return None
-        return SESSION_PREFIX + clean
-
-    def get(self, session_id: str) -> SessionRecord | None:
-        key = self.session_key(session_id)
-        if key is None:
-            return None
-        path = self.store.path(key)
-        return self._read(key, path)
-
-    def meta(self, session_id: str) -> dict[str, Any] | None:
-        record = self.get(session_id)
-        return self._meta(record) if record is not None else None
-
-    def list(self, *, limit: int = 50, cursor: str | None = None) -> dict[str, Any]:
-        capped = max(1, min(200, int(limit)))
-        offset = _decode_cursor(cursor)
-        records = list(self._scan())
-        window = records[offset : offset + capped]
-        next_offset = offset + len(window)
-        result: dict[str, Any] = {
-            "sessions": [self._meta(record) for record in window],
-        }
-        if next_offset < len(records):
-            result["next_cursor"] = _encode_cursor(next_offset)
+    def record(self) -> ConversationRecord:
+        path = self.store.path(UNIFIED_SESSION_KEY)
+        now = int(time.time() * 1000)
+        try:
+            stat = path.stat()
+        except OSError:
+            stat = None
+        if stat is not None:
+            created_at = _created_ms(stat)
+            updated_at = int(stat.st_mtime * 1000)
         else:
-            result["next_cursor"] = None
-        return result
+            created_at = updated_at = now
+        return ConversationRecord(
+            key=UNIFIED_SESSION_KEY,
+            path=path,
+            created_at=created_at,
+            updated_at=updated_at,
+            messages=self.store.load(UNIFIED_SESSION_KEY),
+        )
+
+    def meta(self) -> dict[str, Any]:
+        record = self.record()
+        visible = _visible(record.messages)
+        return {
+            "id": UNIFIED_SESSION_ID,
+            "title": _title(visible),
+            "created_at": record.created_at,
+            "updated_at": record.updated_at,
+            "message_count": len(visible),
+            "source": CHANNEL,
+        }
 
     def history(
         self,
-        session_id: str,
         *,
         limit: int = 100,
         before: str | None = None,
-    ) -> dict[str, Any] | None:
-        record = self.get(session_id)
-        if record is None:
-            return None
-        visible = [
-            message
-            for message in record.messages
-            if message.role == "user"
-            or (message.role == "assistant" and message.content.strip())
-        ]
+    ) -> dict[str, Any]:
+        record = self.record()
+        visible = _visible(record.messages)
         capped = max(1, min(500, int(limit)))
         if before:
             # The cursor is an offset into the visible transcript; the bridge
@@ -124,89 +115,19 @@ class SessionCatalog:
             if records:
                 entry["attachments"] = records
             messages.append(entry)
-        result: dict[str, Any] = {
-            "session_id": record.id,
+        return {
+            "session_id": UNIFIED_SESSION_ID,
             "messages": messages,
             "next_cursor": (
-                _encode_cursor(len(visible) - start)
-                if start > 0
-                else None
+                _encode_cursor(len(visible) - start) if start > 0 else None
             ),
         }
-        return result
 
-    # -- scanning --------------------------------------------------------------
-
-    def _scan(self) -> Iterator[SessionRecord]:
-        root = self.root
-        if not root.is_dir():
-            return
-        records: list[SessionRecord] = []
-        for path in root.glob("*.json"):
-            if path.name.startswith("."):
-                continue
-            record = self._read_path(path)
-            if record is not None:
-                records.append(record)
-        records.sort(key=lambda item: (item.updated_at, item.id), reverse=True)
-        yield from records
-
-    def _read(self, key: str, path: Path) -> SessionRecord | None:
-        return self._read_path(path, expected_key=key)
-
-    def _read_path(self, path: Path, expected_key: str | None = None) -> SessionRecord | None:
-        try:
-            payload = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return None
-        if not isinstance(payload, dict) or payload.get("version") != 1:
-            return None
-        key = payload.get("session_key")
-        if not isinstance(key, str) or not key.startswith(SESSION_PREFIX):
-            return None
-        if expected_key is not None and key != expected_key:
-            return None
-        session_id = key[len(SESSION_PREFIX) :]
-        if not session_id or not _SAFE_ID.match(session_id):
-            return None
-        raw_messages = payload.get("messages")
-        if not isinstance(raw_messages, list):
-            return None
-        try:
-            stat = path.stat()
-        except OSError:
-            return None
-        return SessionRecord(
-            id=session_id,
-            key=key,
-            path=path,
-            created_at=_created_ms(stat),
-            updated_at=int(stat.st_mtime * 1000),
-            messages=self.store.load(key),
-        )
-
-    # -- presentation ----------------------------------------------------------
-
-    @staticmethod
-    def _meta(record: SessionRecord) -> dict[str, Any]:
-        visible = [
-            message
-            for message in record.messages
-            if message.role == "user"
-            or (message.role == "assistant" and message.content.strip())
-        ]
-        return {
-            "id": record.id,
-            "title": _title(visible),
-            "created_at": record.created_at,
-            "updated_at": record.updated_at,
-            "message_count": len(visible),
-            "source": CHANNEL,
-        }
+    # -- attachment matching ---------------------------------------------------
 
     def _attachment_map(
         self,
-        record: SessionRecord,
+        record: ConversationRecord,
         visible: list[Message],
         window: list[Message],
         start: int,
@@ -252,6 +173,19 @@ class SessionCatalog:
         return mapped
 
 
+#: Backwards-compatible alias for older imports.
+SessionCatalog = ConversationHistory
+
+
+def _visible(messages: list[Message]) -> list[Message]:
+    return [
+        message
+        for message in messages
+        if message.role == "user"
+        or (message.role == "assistant" and message.content.strip())
+    ]
+
+
 def _title(messages: list[Message]) -> str:
     for message in messages:
         if message.role != "user":
@@ -269,7 +203,7 @@ def _message_id(key: str, index: int) -> str:
     return f"h-{digest}"
 
 
-def _timestamp(record: SessionRecord, index: int, count: int) -> int:
+def _timestamp(record: ConversationRecord, index: int, count: int) -> int:
     if count <= 1:
         return record.updated_at
     spaced = record.updated_at - (count - 1 - index) * 1000

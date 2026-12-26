@@ -7,7 +7,6 @@ import type {
   AttachmentMeta,
   CalendarItem,
   MemoryStats,
-  SessionMeta,
   SpecialistSummary,
 } from "./protocol";
 
@@ -33,7 +32,6 @@ export interface ReasoningBlock {
 
 export interface ChatMessage {
   messageId: string;
-  sessionId: string;
   turnId: string | null;
   role: string;
   text: string;
@@ -48,7 +46,6 @@ export interface ChatMessage {
 
 export interface ApprovalCard {
   approvalId: string;
-  sessionId: string;
   turnId: string;
   tool: string;
   summary: string;
@@ -57,7 +54,6 @@ export interface ApprovalCard {
 
 export interface QueuedSummary {
   id: string;
-  sessionId: string;
   text: string;
 }
 
@@ -67,8 +63,6 @@ export interface AppState {
   paired: boolean;
   pairing: PairingState | null;
   features: string[];
-  sessions: SessionMeta[];
-  activeSessionId: string | null;
   chatBusy: boolean;
   /** A turn is running but no visible assistant output has arrived yet. */
   chatWaiting: boolean;

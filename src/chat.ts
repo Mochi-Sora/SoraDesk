@@ -24,6 +24,7 @@ import {
   makeId,
   payload,
   type AttachmentMeta,
+  type ChatHistoryResult,
   type ChatSendResult,
   type DeltaEvent,
   type EventFrame,
@@ -32,7 +33,6 @@ import {
   type MessageEvent,
   type ProgressPayload,
   type ReasoningEndEvent,
-  type SessionsHistoryResult,
   type ToolEventPayload,
   type TurnEndPayload,
 } from "./protocol";
@@ -46,7 +46,6 @@ interface TurnBuffer {
 
 interface QueuedMessage {
   id: string;
-  sessionId: string;
   text: string;
 }
 
@@ -60,13 +59,14 @@ export function protocolErrorCode(error: unknown): string | null {
 export class ChatController {
   private messages: ChatMessage[] = [];
   private readonly buffers = new Map<string, TurnBuffer>();
-  private readonly activeTurns = new Map<string, string>();
-  /** The assistant box currently open per turn: `${sessionId}\u0000${turnId}` → id. */
+  private activeTurnId: string | null = null;
+  /** The assistant box currently open per turn: turnId → messageId. */
   private readonly openBoxes = new Map<string, string>();
-  /** Messages typed while a turn runs, delivered when it ends (FIFO per session). */
+  /** Messages typed while a turn runs, delivered when it ends (FIFO). */
   private readonly queue: QueuedMessage[] = [];
   /** Queued ids with a delivery attempt in flight, so a turn.end cannot double-send. */
   private readonly delivering = new Set<string>();
+  private loadingHistory = false;
 
   constructor(
     private readonly client: Client,
@@ -74,43 +74,28 @@ export class ChatController {
     private readonly notify: (message: string, kind?: "info" | "error") => void = () => {},
   ) {}
 
-  busy(sessionId: string | null): boolean {
-    return sessionId !== null && this.activeTurns.has(sessionId);
+  busy(): boolean {
+    return this.activeTurnId !== null;
   }
 
-  reset(sessionId: string | null): void {
-    this.messages = [];
-    this.buffers.clear();
-    this.activeTurns.clear();
-    this.openBoxes.clear();
-    releasePreviews();
-    this.store.set({
-      activeSessionId: sessionId,
-      messages: [],
-      chatBusy: false,
-      chatWaiting: false,
-    });
-  }
-
-  async openSession(sessionId: string | null): Promise<void> {
-    if (sessionId === null) {
-      this.reset(null);
-      return;
+  /** Load the unified conversation transcript from the bridge. */
+  async loadHistory(): Promise<void> {
+    if (this.loadingHistory) return;
+    this.loadingHistory = true;
+    try {
+      const result = await this.client.request<ChatHistoryResult>("chat.history", {
+        limit: 100,
+      });
+      this.messages = this.foldHistory(result.messages ?? []);
+      this.buffers.clear();
+      this.activeTurnId = null;
+      this.openBoxes.clear();
+      releasePreviews();
+      this.publish();
+      void this.hydrateAttachments(this.messages);
+    } finally {
+      this.loadingHistory = false;
     }
-    const result = await this.client.request<SessionsHistoryResult>("sessions.history", {
-      session_id: sessionId,
-    });
-    this.messages = this.foldHistory(result.messages, sessionId);
-    this.buffers.clear();
-    this.activeTurns.clear();
-    this.openBoxes.clear();
-    this.store.set({
-      activeSessionId: sessionId,
-      messages: [...this.messages],
-      chatBusy: false,
-      chatWaiting: false,
-    });
-    void this.hydrateAttachments(sessionId, this.messages);
   }
 
   /**
@@ -118,28 +103,27 @@ export class ChatController {
    * bridge supports `media.fetch`, pull the displayable ones and re-render;
    * anything unavailable simply stays a chip.
    */
-  private async hydrateAttachments(sessionId: string, messages: ChatMessage[]): Promise<void> {
+  private async hydrateAttachments(messages: ChatMessage[]): Promise<void> {
     if (!fetchEnabled()) return;
     let landed = false;
     for (const message of messages) {
       for (const attachment of message.attachments) {
-        const url = await fetchAttachmentBytes(this.client, sessionId, attachment);
+        const url = await fetchAttachmentBytes(this.client, attachment);
         if (url) landed = true;
       }
     }
-    if (landed && this.store.get().activeSessionId === sessionId) this.publish();
+    if (landed) this.publish();
   }
 
   async send(text: string, attachments: PendingAttachment[] = []): Promise<void> {
-    await this.sendTo(this.store.get().activeSessionId, text, attachments);
+    await this.sendTo(text, attachments);
   }
 
-  /** Queue text for the active session; returns whether it was accepted. */
+  /** Queue text for the running conversation; returns whether it was accepted. */
   queueMessage(text: string): boolean {
     const trimmed = text.trim();
-    const sessionId = this.store.get().activeSessionId;
-    if (!trimmed || sessionId === null) return false;
-    this.queue.push({ id: makeId(), sessionId, text: trimmed });
+    if (!trimmed) return false;
+    this.queue.push({ id: makeId(), text: trimmed });
     this.publish();
     return true;
   }
@@ -152,13 +136,12 @@ export class ChatController {
   }
 
   private async sendTo(
-    sessionId: string | null,
     text: string,
     attachments: PendingAttachment[] = [],
   ): Promise<void> {
     const trimmed = text.trim();
     if (!trimmed && attachments.length === 0) return;
-    const params: Record<string, unknown> = { session_id: sessionId, text: trimmed };
+    const params: Record<string, unknown> = { text: trimmed };
     const uploaded: AttachmentMeta[] = [];
     for (const attachment of attachments) {
       const meta = await uploadAttachment(this.client, attachment);
@@ -168,29 +151,25 @@ export class ChatController {
     if (uploaded.length > 0) {
       params.attachments = uploaded.map((meta) => meta.attachment_id);
     }
-    // A `busy` rejection means the session already has a turn — started from
-    // another connection, or by one this client lost (a page reload mid-answer).
-    // It is not ours to interrupt, so the view explains it rather than guessing.
+    // A `busy` rejection means the conversation already has a turn — started
+    // from another connection, or by one this client lost (a page reload
+    // mid-answer). It is not ours to interrupt, so the view explains it rather
+    // than guessing.
     const result = await this.client.request<ChatSendResult>("chat.send", params);
-    this.activeTurns.set(result.session_id, result.turn_id);
-    if (sessionId !== result.session_id) {
-      this.store.set({ activeSessionId: result.session_id });
-    }
+    this.activeTurnId = result.turn_id;
     this.publish();
   }
 
   async interrupt(): Promise<void> {
-    const sessionId = this.store.get().activeSessionId;
-    if (sessionId === null) return;
-    const turnId = this.activeTurns.get(sessionId);
+    const turnId = this.activeTurnId;
     if (!turnId) return;
     try {
-      await this.client.request("turn.interrupt", { session_id: sessionId, turn_id: turnId });
+      await this.client.request("turn.interrupt", { turn_id: turnId });
     } catch (error) {
       if (protocolErrorCode(error) === "no_turn") {
         // The turn already finished (or another connection owns it now): drop
         // the stale bookkeeping so the composer is usable again.
-        this.activeTurns.delete(sessionId);
+        this.activeTurnId = null;
         this.publish();
       }
       throw error;
@@ -231,13 +210,11 @@ export class ChatController {
   // --- event appliers -------------------------------------------------------
 
   private applyMessage(event: MessageEvent): void {
-    const sessionId = asString(event.session_id);
-    if (!this.isActive(sessionId)) return;
     const role = asString(event.role, "assistant");
     const turnId = asString(event.turn_id);
     const rawId = asString(event.message_id, makeId());
-    const messageId = this.resolveBox(rawId, sessionId, turnId, role === "assistant");
-    const message = this.findOrCreate(messageId, sessionId, turnId);
+    const messageId = this.resolveBox(rawId, turnId, role === "assistant");
+    const message = this.findOrCreate(messageId, turnId);
     if (event.replaced === true) {
       // The server discarded this segment and regenerates the answer into the
       // same box: drop the rendered text but keep the box open so the next
@@ -263,16 +240,13 @@ export class ChatController {
   }
 
   private applyDelta(event: DeltaEvent): void {
-    const sessionId = asString(event.session_id);
-    if (!this.isActive(sessionId)) return;
     const turnId = asString(event.turn_id);
     const messageId = this.resolveBox(
       asString(event.message_id, makeId()),
-      sessionId,
       turnId,
       true,
     );
-    const message = this.findOrCreate(messageId, sessionId, turnId);
+    const message = this.findOrCreate(messageId, turnId);
     message.text += asString(event.text_delta);
     message.streaming = true;
     this.drainBuffer(message);
@@ -280,16 +254,13 @@ export class ChatController {
   }
 
   private applyReasoningDelta(event: DeltaEvent): void {
-    const sessionId = asString(event.session_id);
-    if (!this.isActive(sessionId)) return;
     const turnId = asString(event.turn_id);
     const messageId = this.resolveBox(
       asString(event.message_id, makeId()),
-      sessionId,
       turnId,
       true,
     );
-    const message = this.findOrCreate(messageId, sessionId, turnId);
+    const message = this.findOrCreate(messageId, turnId);
     const delta = asString(event.text_delta);
     const last = message.reasoning[message.reasoning.length - 1];
     if (!last || last.done) {
@@ -302,26 +273,21 @@ export class ChatController {
   }
 
   private applyReasoningEnd(event: ReasoningEndEvent): void {
-    const sessionId = asString(event.session_id);
-    if (!this.isActive(sessionId)) return;
     const turnId = asString(event.turn_id);
     const messageId = this.resolveBox(
       asString(event.message_id, makeId()),
-      sessionId,
       turnId,
       true,
     );
-    const message = this.findOrCreate(messageId, sessionId, turnId);
+    const message = this.findOrCreate(messageId, turnId);
     const last = message.reasoning[message.reasoning.length - 1];
     if (last) last.done = true;
     this.publish();
   }
 
   private applyTool(event: ToolEventPayload): void {
-    const sessionId = asString(event.session_id);
-    if (!this.isActive(sessionId)) return;
     const turnId = asString(event.turn_id);
-    const owner = this.lastMessageForTurn(sessionId, turnId);
+    const owner = this.lastMessageForTurn(turnId);
     const id = asString(event.tool_call_id, makeId());
     const patch: Partial<ToolChip> = {
       name: asString(event.name, "tool"),
@@ -340,10 +306,8 @@ export class ChatController {
   }
 
   private applyFileEdit(event: FileEditPayload): void {
-    const sessionId = asString(event.session_id);
-    if (!this.isActive(sessionId)) return;
     const turnId = asString(event.turn_id);
-    const owner = this.lastMessageForTurn(sessionId, turnId);
+    const owner = this.lastMessageForTurn(turnId);
     const path = asString(event.path, "unknown");
     const patch: Partial<FileEditChip> = {
       path,
@@ -362,69 +326,54 @@ export class ChatController {
   }
 
   private applyProgress(event: ProgressPayload): void {
-    const sessionId = asString(event.session_id);
-    if (!this.isActive(sessionId)) return;
     const turnId = asString(event.turn_id);
     const text = asString(event.text);
-    const owner = this.lastMessageForTurn(sessionId, turnId);
+    const owner = this.lastMessageForTurn(turnId);
     if (owner) owner.progress = text;
     else this.bufferFor(turnId).progress = text;
     this.publish();
   }
 
   private applyTurnEnd(event: TurnEndPayload): void {
-    const sessionId = asString(event.session_id);
     const turnId = asString(event.turn_id);
-    if (this.activeTurns.get(sessionId) === turnId) this.activeTurns.delete(sessionId);
-    if (turnId) this.openBoxes.delete(`${sessionId}\u0000${turnId}`);
-    // Deliver whatever was queued for this session while it was answering.
-    this.flushQueue(sessionId);
-    if (!this.isActive(sessionId)) return;
+    if (this.activeTurnId === turnId) this.activeTurnId = null;
+    if (turnId) this.openBoxes.delete(turnId);
+    // Deliver whatever was queued while the turn was answering.
+    this.flushQueue();
     for (const message of this.messages) {
       if (message.turnId === turnId) {
         message.streaming = false;
       }
     }
-    this.flushBuffer(sessionId, turnId);
+    this.flushBuffer(turnId);
     this.publish();
   }
 
   // --- helpers ---------------------------------------------------------------
-
-  private isActive(sessionId: string): boolean {
-    return this.store.get().activeSessionId === sessionId;
-  }
 
   /**
    * The box an incoming assistant frame belongs to. The first segment of a turn
    * opens the box; while that box is still streaming, later segments that arrive
    * under a new message id are folded into it so one answer stays one box.
    */
-  private resolveBox(
-    rawId: string,
-    sessionId: string,
-    turnId: string,
-    assistant: boolean,
-  ): string {
+  private resolveBox(rawId: string, turnId: string, assistant: boolean): string {
     if (!assistant || !turnId) return rawId;
-    const key = `${sessionId}\u0000${turnId}`;
-    const open = this.openBoxes.get(key);
+    const open = this.openBoxes.get(turnId);
     if (open === undefined || open === rawId) {
-      this.openBoxes.set(key, rawId);
+      this.openBoxes.set(turnId, rawId);
       return rawId;
     }
     const existing = this.messages.find((candidate) => candidate.messageId === open);
     if (existing && existing.streaming) return open;
-    this.openBoxes.set(key, rawId);
+    this.openBoxes.set(turnId, rawId);
     return rawId;
   }
 
-  private findOrCreate(messageId: string, sessionId: string, turnId: string): ChatMessage {
+  private findOrCreate(messageId: string, turnId: string): ChatMessage {
     let message = this.messages.find((candidate) => candidate.messageId === messageId);
     if (!message) {
       message = {
         messageId,
-        sessionId,
         turnId: turnId || null,
         role: "assistant",
         text: "",
@@ -442,10 +391,10 @@ export class ChatController {
     return message;
   }
 
-  private lastMessageForTurn(sessionId: string, turnId: string): ChatMessage | null {
+  private lastMessageForTurn(turnId: string): ChatMessage | null {
     for (let index = this.messages.length - 1; index >= 0; index -= 1) {
       const message = this.messages[index];
-      if (message.sessionId === sessionId && message.turnId === turnId) return message;
+      if (message.turnId === turnId) return message;
     }
     return null;
   }
@@ -470,7 +419,7 @@ export class ChatController {
   }
 
   /** A turn that ended without any assistant message still shows its activity. */
-  private flushBuffer(sessionId: string, turnId: string): void {
+  private flushBuffer(turnId: string): void {
     const buffer = this.buffers.get(turnId);
     if (!buffer) return;
     const empty = buffer.tools.length === 0 && buffer.fileEdits.length === 0 && !buffer.progress;
@@ -480,7 +429,6 @@ export class ChatController {
     }
     this.messages.push({
       messageId: `turn-${turnId}`,
-      sessionId,
       turnId,
       role: "assistant",
       text: "",
@@ -496,7 +444,7 @@ export class ChatController {
   }
 
   /** History replay: one box per answer, following the server's `continued` marker. */
-  private foldHistory(messages: HistoryMessage[], sessionId: string): ChatMessage[] {
+  private foldHistory(messages: HistoryMessage[]): ChatMessage[] {
     const folded: ChatMessage[] = [];
     for (const message of messages) {
       const role = asString(message.role, "assistant");
@@ -513,15 +461,14 @@ export class ChatController {
           continue;
         }
       }
-      folded.push(this.fromHistory(message, sessionId));
+      folded.push(this.fromHistory(message));
     }
     return folded;
   }
 
-  private fromHistory(message: HistoryMessage, sessionId: string): ChatMessage {
+  private fromHistory(message: HistoryMessage): ChatMessage {
     return {
       messageId: asString(message.message_id, makeId()),
-      sessionId,
       turnId: null,
       role: asString(message.role, "assistant"),
       text: asString(message.text),
@@ -536,31 +483,24 @@ export class ChatController {
   }
 
   private publish(): void {
-    const activeSessionId = this.store.get().activeSessionId;
-    const activeTurnId =
-      activeSessionId === null ? undefined : this.activeTurns.get(activeSessionId);
+    const activeTurnId = this.activeTurnId;
     const waiting =
-      activeSessionId !== null &&
-      activeTurnId !== undefined &&
+      activeTurnId !== null &&
       !this.messages.some(
         (message) =>
-          message.sessionId === activeSessionId &&
-          message.turnId === activeTurnId &&
-          message.role === "assistant",
+          message.turnId === activeTurnId && message.role === "assistant",
       );
     this.store.set({
       messages: [...this.messages],
-      chatBusy: activeTurnId !== undefined,
+      chatBusy: activeTurnId !== null,
       chatWaiting: waiting,
-      queued: this.queue.map(({ id, sessionId, text }) => ({ id, sessionId, text })),
+      queued: this.queue.map(({ id, text }) => ({ id, text })),
     });
   }
 
-  /** Deliver the next queued message for a session, once its turn is over. */
-  private flushQueue(sessionId: string): void {
-    const item = this.queue.find(
-      (candidate) => candidate.sessionId === sessionId && !this.delivering.has(candidate.id),
-    );
+  /** Deliver the next queued message once the current turn is over. */
+  private flushQueue(): void {
+    const item = this.queue.find((candidate) => !this.delivering.has(candidate.id));
     if (!item) return;
     this.delivering.add(item.id);
     void this.deliverQueued(item, 0);
@@ -568,15 +508,15 @@ export class ChatController {
 
   private async deliverQueued(item: QueuedMessage, attempt: number): Promise<void> {
     try {
-      await this.sendTo(item.sessionId, item.text);
+      await this.sendTo(item.text);
       this.delivering.delete(item.id);
       const index = this.queue.findIndex((candidate) => candidate.id === item.id);
       if (index >= 0) this.queue.splice(index, 1);
       this.publish();
     } catch (error) {
-      // The bridge releases a session slightly after its turn.end frame, so a
-      // queued message can race the idle transition. Retry briefly; the item
-      // stays visible in the queue the whole time.
+      // The bridge releases the conversation slightly after its turn.end
+      // frame, so a queued message can race the idle transition. Retry
+      // briefly; the item stays visible in the queue the whole time.
       if (protocolErrorCode(error) === "busy" && attempt < 4) {
         await new Promise((resolve) => setTimeout(resolve, 250 * 2 ** attempt));
         await this.deliverQueued(item, attempt + 1);

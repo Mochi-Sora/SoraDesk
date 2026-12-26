@@ -11,13 +11,10 @@ export interface Actions {
   connect(profileId?: string): Promise<void>;
   disconnect(): Promise<void>;
   sendChat(text: string, attachments?: PendingAttachment[]): Promise<void>;
-  /** Queue text for the active session; it is sent when its turn ends. */
+  /** Queue text for the running conversation; it is sent when its turn ends. */
   queueMessage(text: string): boolean;
   unqueue(id: string): void;
   interrupt(): Promise<void>;
-  newSession(): void;
-  openSession(sessionId: string | null): Promise<void>;
-  refreshSessions(): Promise<void>;
   refreshCalendar(): Promise<void>;
   refreshMemory(): Promise<void>;
   refreshSpecialists(): Promise<void>;

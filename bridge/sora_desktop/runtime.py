@@ -11,6 +11,7 @@ complete reply and the bridge emits a single authoritative ``message`` event.
 from __future__ import annotations
 
 import logging
+import os
 import threading
 import time
 import uuid
@@ -22,6 +23,7 @@ from typing import Any
 from sora_agent import __version__ as SORA_VERSION
 from sora_agent.approval import AutoApprovalGate
 from sora_agent.calendar import CalendarItem
+from sora_agent.channels import sessions as _sessions_module
 from sora_agent.channels.chat import CHAT_SYSTEM_PROMPT, ChatHandler
 from sora_agent.channels.sessions import SessionStore
 from sora_agent.channels.sessions import default_root as default_sessions_root
@@ -62,9 +64,20 @@ from sora_agent.runtime_setup import (
 
 from .config import DesktopConfig
 from .media import UploadStore
-from .sessions import SessionCatalog
+from .sessions import UNIFIED_SESSION_ID, UNIFIED_SESSION_KEY, ConversationHistory
 
 log = logging.getLogger("sora_desktop.runtime")
+
+_MIGRATE_LEGACY_SESSIONS = getattr(
+    _sessions_module, "migrate_legacy_sessions", None
+)
+
+
+def _memory_daily_dir(settings: Any) -> Path:
+    configured = os.getenv("SORA_MEMORY_ROOT", "").strip()
+    root = configured or settings.paths.memory_root
+    base = Path(root).expanduser() if root else Path.home() / ".sora_agent"
+    return base / "memory" / "daily"
 
 Emit = Callable[[str, dict[str, Any]], None]
 
@@ -345,11 +358,20 @@ class DesktopRuntime:
         sessions = build_sessions(self.settings)
         if sessions is None:
             # The desktop app always needs a transcript to render.  If the
-            # generic sessions feature was disabled, still keep desktop
-            # conversations on disk so the Sessions view works.
+            # generic conversation-history feature was disabled, still keep
+            # the conversation on disk so the desktop transcript works.
             sessions = SessionStore(default_sessions_root(), enabled=True)
+            if _MIGRATE_LEGACY_SESSIONS is not None:
+                try:
+                    _MIGRATE_LEGACY_SESSIONS(
+                        sessions,
+                        daily_dir=_memory_daily_dir(self.settings),
+                        state_root=state_root_path(self.settings),
+                    )
+                except Exception:
+                    log.exception("legacy session migration failed")
         self.sessions = sessions
-        self.catalog = SessionCatalog(sessions, self.uploads)
+        self.catalog = ConversationHistory(sessions, self.uploads)
 
         calendar = build_calendar(self.settings)
         self.calendar: Any = False if calendar is False else calendar
@@ -430,23 +452,21 @@ class DesktopRuntime:
             "max_fetch_bytes": self.config.max_fetch_mb * 1024 * 1024,
         }
 
-    def new_session_id(self) -> str:
-        return f"s-{uuid.uuid4().hex[:12]}"
-
-    def session_key(self, session_id: str) -> str | None:
-        return self.catalog.session_key(session_id)
+    def session_key(self, session_id: str | None = None) -> str:
+        return UNIFIED_SESSION_KEY
 
     # -- turns -----------------------------------------------------------------
 
     def handle_turn(
         self,
         *,
-        session_id: str,
+        session_id: str = UNIFIED_SESSION_ID,
         turn_id: str,
         text: str,
         attachments: list[Attachment],
         emit: Emit,
     ) -> TurnOutcome:
+        session_id = UNIFIED_SESSION_ID
         stream = TurnStream(session_id, turn_id, emit)
         context = TurnContext(
             session_id=session_id,
@@ -478,16 +498,13 @@ class DesktopRuntime:
         finally:
             _TURN.context = None
 
-    def cancel(self, session_id: str) -> bool:
-        key = self.catalog.session_key(session_id)
-        if key is None:
-            return False
+    def cancel(self, session_id: str | None = None) -> bool:
         with self._lock:
-            self._cancelled.add(session_id)
-        stopped = self.handler.cancel(key)
+            self._cancelled.add(UNIFIED_SESSION_ID)
+        stopped = self.handler.cancel(UNIFIED_SESSION_KEY)
         cancel = getattr(self.approvals, "cancel", None)
         if callable(cancel):
-            stopped = cancel(session_id) or stopped
+            stopped = cancel(UNIFIED_SESSION_ID) or stopped
         return bool(stopped)
 
     def close(self) -> None:

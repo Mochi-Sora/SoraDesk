@@ -97,13 +97,12 @@ export const chatView: ViewModule = {
     const head = el("header", "view-head");
     const titleWrap = el("div", "view-title");
     const heading = el("h2", undefined, "Chat");
-    const subtitle = el("span", "subtle", "new session");
+    const subtitle = el("span", "subtle", "unified conversation");
     titleWrap.append(heading, subtitle);
     const headActions = el("div", "view-actions");
-    const newSessionBtn = button("New session", "btn ghost");
     const interruptBtn = button("Stop", "btn danger");
     interruptBtn.disabled = true;
-    headActions.append(newSessionBtn, interruptBtn);
+    headActions.append(interruptBtn);
     head.append(titleWrap, headActions);
 
     const pairingBanner = el("div", "banner pairing hidden");
@@ -139,7 +138,6 @@ export const chatView: ViewModule = {
     root.append(view);
 
     const rendered = new Map<string, RenderedMessage>();
-    let renderedSession: string | null | undefined = undefined;
 
     // --- message nodes ------------------------------------------------------
 
@@ -311,12 +309,7 @@ export const chatView: ViewModule = {
     const syncApprovals = (): void => {
       const state = ctx.store.get();
       approvalsEl.replaceChildren();
-      // Approvals are turn-scoped; only the open conversation may show them.
-      // Otherwise a card from another session lands above this composer.
-      const approvals = state.approvals.filter(
-        (approval) => approval.sessionId === state.activeSessionId,
-      );
-      for (const approval of approvals) {
+      for (const approval of state.approvals) {
         const card = el("div", "approval");
         const text = el("div", "approval-text");
         text.append(el("strong", undefined, `${approval.tool} wants approval`));
@@ -363,12 +356,6 @@ export const chatView: ViewModule = {
 
     const syncHeader = (): void => {
       const state = ctx.store.get();
-      const session = state.sessions.find((candidate) => candidate.id === state.activeSessionId);
-      const label = session
-        ? session.title || session.id
-        : state.activeSessionId ?? "new session";
-      subtitle.textContent = label;
-      subtitle.title = label;
       const connected = state.status.state === "connected";
       const canChat = connected && state.paired;
       const busy = state.chatBusy;
@@ -450,7 +437,7 @@ export const chatView: ViewModule = {
         emptyState.append(el("p", undefined, "Waiting for device approval — see the pairing banner."));
       } else {
         emptyState.append(
-          el("p", undefined, "Connected. Say hello — the first message starts a new session."),
+          el("p", undefined, "Connected. Say hello — this is your conversation with Sora."),
         );
       }
     };
@@ -513,8 +500,7 @@ export const chatView: ViewModule = {
 
     const renderPending = (): void => {
       pendingStrip.replaceChildren();
-      const state = ctx.store.get();
-      const queued = state.queued.filter((item) => item.sessionId === state.activeSessionId);
+      const queued = ctx.store.get().queued;
       const visible = pending.length > 0 || recorder !== null || queued.length > 0;
       pendingStrip.classList.toggle("hidden", !visible);
       pendingStrip.classList.toggle("busy", sending);
@@ -627,7 +613,7 @@ export const chatView: ViewModule = {
     const syncQueueStrip = (): void => {
       const signature = ctx.store
         .get()
-        .queued.map((item) => `${item.id}:${item.sessionId}`)
+        .queued.map((item) => item.id)
         .join("|");
       if (signature === queuedSignature) return;
       queuedSignature = signature;
@@ -637,11 +623,6 @@ export const chatView: ViewModule = {
     let nearBottom = true;
     const render = (): void => {
       const state = ctx.store.get();
-      if (renderedSession !== state.activeSessionId) {
-        messagesEl.replaceChildren();
-        rendered.clear();
-        renderedSession = state.activeSessionId;
-      }
       waitingEl.classList.toggle("hidden", !state.chatWaiting);
       const distance = messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight;
       nearBottom = distance < 80;
@@ -675,7 +656,7 @@ export const chatView: ViewModule = {
         return;
       }
       if (ctx.store.get().chatBusy) {
-        // One turn per session: deliver this when the running one ends.
+        // One turn at a time: deliver this when the running one ends.
         if (pending.length > 0) {
           ctx.actions.toast("Sora is answering — attachments can't be queued; wait for the turn");
           return;
@@ -704,7 +685,7 @@ export const chatView: ViewModule = {
         const code = protocolErrorCode(error);
         if (code === "busy") {
           ctx.actions.toast(
-            "this session already has a turn running (started elsewhere) — try again when it finishes",
+            "Sora is already answering (started from another window or device) — try again when the turn ends",
             "error",
           );
         } else {
@@ -772,10 +753,6 @@ export const chatView: ViewModule = {
         addFiles(event.dataTransfer.files);
       }
     });
-    newSessionBtn.onclick = () => {
-      ctx.actions.newSession();
-      input.focus();
-    };
     interruptBtn.onclick = () => {
       void stopTurn();
     };

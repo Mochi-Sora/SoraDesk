@@ -179,7 +179,6 @@ try {
     v: 1,
     id: "c1",
     type: "chat.send",
-    session_id: null,
     text: "hello v2 from node",
   });
   check("chat.send accepted", sent?.ok === true, JSON.stringify(sent));
@@ -197,6 +196,13 @@ try {
       events.every((frame) => !("v" in frame)),
     );
   }
+
+  const history = await client.request({ v: 1, id: "h1", type: "chat.history", limit: 100 });
+  check(
+    "chat.history responds",
+    history?.ok === true && Array.isArray(history?.result?.messages),
+    JSON.stringify(history),
+  );
 
   socket.close();
   socket = null;

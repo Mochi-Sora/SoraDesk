@@ -2,6 +2,26 @@
 
 All notable changes to SoraDesk are documented here.
 
+## [0.3.2] - 2026-12-26
+
+### Changed
+
+- **Unified conversation:** SoraDesk now shows one continuous conversation with
+  SoraAgent. New messages continue the same transcript; `chat.history` loads it
+  on connect, and `chat.send` no longer sends a session id.
+- **Sessionless UI:** the Sessions view, the "New session" button, the session
+  subtitle, and session switching are removed. The sidebar is Chat, Calendar,
+  Specialists, Memories, and Settings.
+- **Bridge:** `sessions.list` and `sessions.history` remain as deprecated
+  compatibility shims for older clients (`sessions.updated` is no longer
+  emitted, and the bridge declares only the `chat` event topic).
+  `media.fetch` no longer requires `session_id`; uploads and history use the
+  unified conversation key.
+- **Requires SoraAgent 0.5.6+** for the unified conversation and migration. The
+  bridge keeps running against SoraAgent 0.5.5 in degraded mode (no legacy
+  migration; new history uses the unified key).
+- App, protocol, Tauri, Cargo, and bridge versions are 0.3.2.
+
 ## [0.3.1] - 2026-12-16
 
 ### Added

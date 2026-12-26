@@ -25,9 +25,6 @@ import {
   type ApprovalPayload,
   type CalendarListResult,
   type MemoryStats,
-  type SessionMeta,
-  type SessionUpdatedPayload,
-  type SessionsListResult,
   type SpecialistsListResult,
   type TurnEndPayload,
 } from "./protocol";
@@ -35,7 +32,6 @@ import { createStore, type AppState } from "./store";
 import { chatView } from "./views/chat";
 import { calendarView } from "./views/calendar";
 import { memoriesView } from "./views/memories";
-import { sessionsView } from "./views/sessions";
 import { settingsView } from "./views/settings";
 import { specialistsView } from "./views/specialists";
 
@@ -45,8 +41,6 @@ const initialState: AppState = {
   paired: false,
   pairing: null,
   features: [],
-  sessions: [],
-  activeSessionId: null,
   chatBusy: false,
   chatWaiting: false,
   messages: [],
@@ -95,7 +89,6 @@ const nav = el("nav", "nav");
 
 const routes = [
   { id: "chat", label: "Chat", view: chatView },
-  { id: "sessions", label: "Sessions", view: sessionsView },
   { id: "calendar", label: "Calendar", view: calendarView },
   { id: "specialists", label: "Specialists", view: specialistsView },
   { id: "memories", label: "Memories", view: memoriesView },
@@ -194,22 +187,6 @@ const actions: Actions = {
   },
   async interrupt() {
     await chat.interrupt();
-  },
-  newSession() {
-    chat.reset(null);
-  },
-  async openSession(sessionId) {
-    await chat.openSession(sessionId);
-  },
-  async refreshSessions() {
-    const state = store.get();
-    if (state.status.state !== "connected" || !state.paired) return;
-    try {
-      const result = await client.request<SessionsListResult>("sessions.list", { limit: 50 });
-      store.set({ sessions: result.sessions ?? [] });
-    } catch (error) {
-      toast(`sessions: ${errorText(error)}`, "error");
-    }
   },
   async refreshCalendar() {
     const state = store.get();
@@ -451,7 +428,9 @@ client.onHello((result) => {
   store.set({ paired: result.paired, features: result.features ?? [] });
   if (result.paired) {
     toast("SoraDesk is paired");
-    void actions.refreshSessions();
+    void chat
+      .loadHistory()
+      .catch((error: unknown) => toast(`history: ${errorText(error)}`, "error"));
   }
 });
 
@@ -465,7 +444,6 @@ client.onEvent((frame) => {
           ...store.get().approvals,
           {
             approvalId: approval.approval_id,
-            sessionId: approval.session_id,
             turnId: approval.turn_id,
             tool: approval.tool,
             summary: approval.summary,
@@ -480,42 +458,8 @@ client.onEvent((frame) => {
       // means any still-listed approval was resolved or expired server-side.
       const ended = payload<TurnEndPayload>(frame.event);
       const approvals = store.get().approvals;
-      const remaining = approvals.filter(
-        (approval) =>
-          approval.sessionId !== ended.session_id || approval.turnId !== ended.turn_id,
-      );
+      const remaining = approvals.filter((approval) => approval.turnId !== ended.turn_id);
       if (remaining.length !== approvals.length) store.set({ approvals: remaining });
-      break;
-    }
-    case "session.updated": {
-      const update = payload<SessionUpdatedPayload>(frame.event);
-      const current = store.get().sessions;
-      const exists = current.some((session) => session.id === update.session_id);
-      let sessions = current.map((session) =>
-        session.id === update.session_id
-          ? {
-              ...session,
-              title: update.title ?? session.title,
-              updated_at: update.updated_at,
-              message_count: update.message_count ?? session.message_count,
-            }
-          : session,
-      );
-      if (!exists) {
-        // The first turn of a brand-new session only arrives here; insert it so
-        // the sessions list is live without a manual refresh.
-        const fresh: SessionMeta = {
-          id: update.session_id,
-          title: update.title ?? "New conversation",
-          created_at: update.updated_at,
-          updated_at: update.updated_at,
-          message_count: update.message_count ?? 0,
-          source: "desktop",
-        };
-        sessions = [fresh, ...sessions];
-      }
-      sessions = [...sessions].sort((a, b) => b.updated_at - a.updated_at);
-      store.set({ sessions });
       break;
     }
     default:
