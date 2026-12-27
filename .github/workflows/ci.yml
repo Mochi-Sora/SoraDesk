@@ -71,7 +71,8 @@ jobs:
       matrix:
         include:
           - name: ios
-            os: macos-latest
+            # Intel image: arm64 `macos-latest` runners are capacity-constrained.
+            os: macos-15-intel
             target: aarch64-apple-ios
           - name: android
             os: ubuntu-latest
