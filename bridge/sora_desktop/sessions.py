@@ -91,7 +91,7 @@ class ConversationHistory:
             end = len(visible)
         start = max(0, end - capped)
         window = visible[start:end]
-        attachments = self._attachment_map(record, window, start)
+        attachments = self._attachment_map(record, window, start, len(visible))
         messages = []
         for index, entry in enumerate(window, start=start):
             message = entry.message
@@ -120,6 +120,7 @@ class ConversationHistory:
         record: ConversationRecord,
         window: list[SessionEntry],
         start: int,
+        count: int,
     ) -> dict[int, list[dict[str, Any]]]:
         if self.uploads is None:
             return {}
@@ -148,16 +149,23 @@ class ConversationHistory:
             if message.role != "user":
                 continue
             index = start + offset
-            match = next(
-                (
-                    position
-                    for position, group in enumerate(groups)
-                    if position not in used and _group_matches(group, message.content)
-                ),
-                None,
-            )
-            if match is None:
+            candidates = [
+                position
+                for position, group in enumerate(groups)
+                if position not in used and _group_matches(group, message.content)
+            ]
+            if not candidates:
                 continue
+            message_ts = _timestamp(record, item, index, count)
+            # Identical user messages can appear more than once; attach the
+            # group whose upload time is closest to this entry's timestamp.
+            match = min(
+                candidates,
+                key=lambda position: (
+                    *_group_distance(groups[position], message_ts),
+                    position,
+                ),
+            )
             used.add(match)
             mapped[index] = [public_attachment(entry) for entry in groups[match]]
         return mapped
@@ -234,6 +242,19 @@ def _decode_cursor(cursor: str | None) -> int:
 def _looks_synthetic(text: str) -> bool:
     folded = text.strip().lower()
     return folded.startswith(("[attached file", "please review the attached"))
+
+
+def _group_distance(
+    group: list[dict[str, Any]], message_ts: int
+) -> tuple[int, float]:
+    created: list[float] = []
+    for entry in group:
+        value = entry.get("created_at")
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            created.append(float(value) * 1000.0)
+    if not created:
+        return (1, 0.0)
+    return (0, abs(min(created) - message_ts))
 
 
 def _group_matches(group: list[dict[str, Any]], text: str) -> bool:

@@ -677,7 +677,7 @@ export const chatView: ViewModule = {
         await ctx.actions.sendChat(text, batch);
         pending = [];
       } catch (error) {
-        input.value = text;
+        if (input.value.length === 0) input.value = text;
         input.focus();
         for (const attachment of batch) {
           if (!attachment.remote) failures.set(attachment.id, "not uploaded");

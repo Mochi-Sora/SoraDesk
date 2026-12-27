@@ -2,6 +2,43 @@
 
 All notable changes to SoraDesk are documented here.
 
+## [Unreleased]
+
+### Fixed
+
+- **Reconnect and auto-connect:** the client now sends `hello` when Tauri
+  auto-connect finished before the webview attached, rejects pending requests
+  on connection loss, clears the in-flight hello state on reconnect, and ignores
+  late results from an old connection. The Rust bridge rejects frames while
+  reconnecting and drops stale queued frames before a new `hello`.
+- **Device tokens:** tokens persisted during `hello` now update the profile
+  store, and connecting to the same profile keeps the in-memory token, so a
+  manual reconnect no longer re-pairs an untrusted bridge or churns loopback
+  tokens.
+- **History reloads:** `chat.history` loads are sequenced and generation-checked;
+  a reload triggered by reconnect/profile switch is no longer dropped while a
+  previous fetch is in flight, stale responses cannot overwrite newer state, and
+  live messages/turns that arrive during a load are preserved.
+- **Queues:** `reset()` clears queued messages and pending deliveries; a queued
+  item removed while a busy retry sleeps is not sent; a failed send no longer
+  overwrites text typed during the upload.
+- **Profile switching:** changing or deleting the active profile while connected
+  disconnects/reconnects (or disconnects on delete) instead of keeping the
+  socket on the old profile.
+- **Single-box streaming:** one turn renders as one assistant message even when
+  the model narrates before tool calls; the authoritative final message matches
+  SoraAgent's persisted reply.
+- **Scopes and validation:** `specialists.*`, `calendar.list`, and `media.*`
+  declare their scopes (`chat` / `chat:read`), `chat.history` and
+  `calendar.list` reject non-numeric limits with `core.bad_request`, and
+  specialist `DelegationError`s map to `core.bad_request` instead of
+  `core.internal`.
+- **Media and attachments:** pending uploads are pruned periodically, and
+  history replay attaches upload groups to the user message whose timestamp is
+  closest to the upload.
+- **Turn cancellation:** cancelling when no turn is active no longer marks the
+  next completed turn as interrupted.
+
 ## [0.3.3] - 2026-12-26
 
 ### Changed

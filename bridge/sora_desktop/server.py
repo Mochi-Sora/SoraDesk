@@ -19,14 +19,15 @@ from dataclasses import dataclass
 from typing import Any
 
 from sora_agent import __version__ as SORA_VERSION
+from sora_agent.delegation import DelegationError
 from sora_agent.files import Attachment
 from sora_agent.protocol import clamp_int
-from sora_agent.protocol import v2 as _protocol_v2
 from sora_agent.protocol.v2 import (
     ERROR_UNAUTHORIZED as V2_ERROR_UNAUTHORIZED,
 )
 from sora_agent.protocol.v2 import (
     SCOPE_CHAT,
+    SCOPE_CHAT_READ,
     SCOPE_MEMORY_READ,
     SCOPE_OBSERVE,
     SCOPE_UPDATE,
@@ -75,9 +76,6 @@ log = logging.getLogger("sora_desktop.server")
 HELLO_TIMEOUT_S = 10.0
 PAIRING_POLL_S = 0.75
 MAX_ATTACHMENTS_PER_SEND = 24
-
-#: New in SoraAgent 0.5.6; older agents only know the `chat` scope.
-SCOPE_CHAT_READ = getattr(_protocol_v2, "SCOPE_CHAT_READ", SCOPE_CHAT)
 
 
 class BridgeError(Exception):
@@ -504,9 +502,14 @@ class Bridge:
         return address.is_loopback
 
     async def _watch_pairings(self) -> None:
+        last_prune = 0.0
         while True:
             try:
                 await asyncio.sleep(PAIRING_POLL_S)
+                now = asyncio.get_running_loop().time()
+                if now - last_prune >= 60.0:
+                    last_prune = now
+                    self.runtime.uploads.prune()
                 for conn in list(self._v2_connections):
                     session = conn.session
                     if not session.authenticated and session.pending_code:
@@ -586,13 +589,21 @@ class Bridge:
         self._v2_register("chat.approve", self._v2_approve)
         self._v2_register("chat.deny", self._v2_deny)
         self._v2_register("memory.stats", self._v2_memory_stats)
-        self._v2_register("specialists.list", self._v2_specialists_list)
-        self._v2_register("specialists.set_status", self._v2_specialist_set_status)
-        self._v2_register("specialists.delete", self._v2_specialist_delete)
-        self._v2_register("specialists.promote", self._v2_specialist_promote)
-        self._v2_register("calendar.list", self._v2_calendar_list)
-        self._v2_register("media.upload", self._v2_media_upload)
-        self._v2_register("media.fetch", self._v2_media_fetch)
+        self._v2_register("specialists.list", self._v2_specialists_list, scopes={SCOPE_CHAT})
+        self._v2_register(
+            "specialists.set_status",
+            self._v2_specialist_set_status,
+            scopes={SCOPE_CHAT},
+        )
+        self._v2_register(
+            "specialists.delete", self._v2_specialist_delete, scopes={SCOPE_CHAT}
+        )
+        self._v2_register(
+            "specialists.promote", self._v2_specialist_promote, scopes={SCOPE_CHAT}
+        )
+        self._v2_register("calendar.list", self._v2_calendar_list, scopes={SCOPE_CHAT_READ})
+        self._v2_register("media.upload", self._v2_media_upload, scopes={SCOPE_CHAT})
+        self._v2_register("media.fetch", self._v2_media_fetch, scopes={SCOPE_CHAT_READ})
         self._v2_register("core.update", self._v2_update, scopes={SCOPE_UPDATE})
 
     def _v2_register(
@@ -662,7 +673,13 @@ class Bridge:
         self, _session: V2Session, params: dict[str, Any]
     ) -> dict[str, Any]:
         try:
-            limit = clamp_int(params.get("limit"), 100, 1, 500)
+            raw_limit = params.get("limit")
+            if raw_limit is not None and (
+                isinstance(raw_limit, bool)
+                or not isinstance(raw_limit, (int, float))
+            ):
+                raise BridgeError(ERROR_BAD_REQUEST, "limit must be a number")
+            limit = clamp_int(raw_limit, 100, 1, 500)
             before = params.get("before")
             if before is not None and not isinstance(before, str):
                 raise BridgeError(ERROR_BAD_REQUEST, "before must be a string or null")
@@ -702,6 +719,10 @@ class Bridge:
                 self.executor,
                 functools.partial(self.runtime.specialist_set_status, agent_id, status),
             )
+        except DelegationError as exc:
+            raise self._v2_error(
+                BridgeError(ERROR_BAD_REQUEST, str(exc))
+            ) from exc
         except BridgeError as exc:
             raise self._v2_error(exc) from exc
 
@@ -714,6 +735,10 @@ class Bridge:
                 self.executor,
                 functools.partial(self.runtime.specialist_delete, agent_id),
             )
+        except DelegationError as exc:
+            raise self._v2_error(
+                BridgeError(ERROR_BAD_REQUEST, str(exc))
+            ) from exc
         except BridgeError as exc:
             raise self._v2_error(exc) from exc
 
@@ -726,13 +751,23 @@ class Bridge:
                 self.executor,
                 functools.partial(self.runtime.specialist_promote, agent_id),
             )
+        except DelegationError as exc:
+            raise self._v2_error(
+                BridgeError(ERROR_BAD_REQUEST, str(exc))
+            ) from exc
         except BridgeError as exc:
             raise self._v2_error(exc) from exc
 
     async def _v2_calendar_list(
         self, _session: V2Session, params: dict[str, Any]
     ) -> dict[str, Any]:
-        limit = clamp_int(params.get("limit"), 200, 1, 500)
+        raw_limit = params.get("limit")
+        if raw_limit is not None and (
+            isinstance(raw_limit, bool)
+            or not isinstance(raw_limit, (int, float))
+        ):
+            raise self._v2_error(BridgeError(ERROR_BAD_REQUEST, "limit must be a number"))
+        limit = clamp_int(raw_limit, 200, 1, 500)
         return await asyncio.get_running_loop().run_in_executor(
             self.executor, functools.partial(self.runtime.calendar_list, limit)
         )

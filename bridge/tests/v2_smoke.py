@@ -248,6 +248,20 @@ async def _loopback_session() -> None:
                 compat_history["error"]["code"] == "core.unsupported",
                 compat_history["error"]["code"],
             )
+            bad_limit = await client.request("chat.history", {"limit": "many"})
+            check("bad history limit rejected", bad_limit["ok"] is False)
+            check(
+                "bad history limit code",
+                bad_limit["error"]["code"] == "core.bad_request",
+                bad_limit["error"]["code"],
+            )
+            bad_before = await client.request("chat.history", {"before": 5})
+            check("bad history before rejected", bad_before["ok"] is False)
+            check(
+                "bad history before code",
+                bad_before["error"]["code"] == "core.bad_request",
+                bad_before["error"]["code"],
+            )
 
             print("v2 history follows the unified file")
             history_path = TMP / "session" / "history.json"
@@ -394,11 +408,70 @@ async def _observer_session() -> None:
                     "observer denied code",
                     denied["error"]["code"] == "core.unauthorized",
                 )
+                for name, params in (
+                    ("specialists.list", {}),
+                    ("specialists.set_status", {"id": "x", "status": "paused"}),
+                    ("calendar.list", {}),
+                    ("media.fetch", {"attachment_id": "att-0"}),
+                    (
+                        "media.upload",
+                        {
+                            "name": "x.txt",
+                            "mime": "text/plain",
+                            "kind": "file",
+                            "data": "",
+                        },
+                    ),
+                ):
+                    blocked = await observer.request(name, params)
+                    check(f"observer cannot call {name}", blocked["ok"] is False)
+                    check(
+                        f"observer denied {name}",
+                        blocked["error"]["code"] == "core.unauthorized",
+                        blocked["error"]["code"],
+                    )
     finally:
         await _stop_bridge(bridge, task)
 
 
+def _turn_stream_check() -> None:
+    from sora_agent.channels.types import (
+        STREAM_DELTA_KIND,
+        STREAM_END_KIND,
+        OutboundMessage,
+    )
+
+    from sora_desktop.runtime import TurnStream
+
+    print("v2 turn stream shape")
+    events: list[tuple[str, dict[str, Any]]] = []
+    stream = TurnStream(
+        "main", "t-stream", lambda kind, payload: events.append((kind, payload))
+    )
+
+    def outbound(kind: str, step: int, text: str) -> OutboundMessage:
+        return OutboundMessage(
+            channel="desktop",
+            chat_id="main",
+            content=text,
+            metadata={"kind": kind, "stream_id": f"desktop:main:run:{step}"},
+        )
+
+    stream.on_outbound(outbound(STREAM_DELTA_KIND, 0, "Checking."))
+    stream.on_outbound(outbound(STREAM_END_KIND, 0, ""))
+    stream.on_outbound(outbound(STREAM_DELTA_KIND, 1, "Done."))
+    stream.on_outbound(outbound(STREAM_END_KIND, 1, ""))
+    stream.finish("Done.")
+    messages = [payload for kind, payload in events if kind == "message"]
+    finals = [payload for payload in messages if payload.get("replaced") is not True]
+    check("one final message for the turn", len(finals) == 1, repr(finals))
+    ids = {payload.get("message_id") for payload in messages}
+    check("single box id across steps", ids == {finals[0].get("message_id")}, repr(ids))
+    check("final text matches", finals[0].get("text") == "Done.", repr(finals))
+
+
 async def run() -> None:
+    _turn_stream_check()
     await _loopback_session()
     await _observer_session()
     await _pairing_session()

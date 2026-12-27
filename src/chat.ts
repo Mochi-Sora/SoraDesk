@@ -66,7 +66,8 @@ export class ChatController {
   private readonly queue: QueuedMessage[] = [];
   /** Queued ids with a delivery attempt in flight, so a turn.end cannot double-send. */
   private readonly delivering = new Set<string>();
-  private loadingHistory = false;
+  private historySeq = 0;
+  private historyGeneration = 0;
 
   constructor(
     private readonly client: Client,
@@ -80,45 +81,60 @@ export class ChatController {
 
   /** Clear the visible transcript (used when switching machine/profile). */
   reset(): void {
+    this.historyGeneration += 1;
+    this.historySeq += 1;
     this.messages = [];
     this.buffers.clear();
     this.activeTurnId = null;
     this.openBoxes.clear();
+    this.queue.splice(0, this.queue.length);
+    this.delivering.clear();
     releasePreviews();
     this.publish();
   }
 
   /** Load the unified conversation transcript from the bridge. */
   async loadHistory(): Promise<void> {
-    if (this.loadingHistory) return;
-    this.loadingHistory = true;
-    try {
-      const collected: HistoryMessage[] = [];
-      let before: string | null = null;
-      for (let page = 0; page < 20; page += 1) {
-        const result: ChatHistoryResult = await this.client.request<ChatHistoryResult>(
-          "chat.history",
-          {
-            limit: 500,
-            before,
-          },
-        );
-        const batch = result.messages ?? [];
-        collected.unshift(...batch);
-        const next: string | null = result.next_cursor ?? null;
-        if (!next || next === before) break;
-        before = next;
-      }
-      this.messages = this.foldHistory(collected);
-      this.buffers.clear();
-      this.activeTurnId = null;
-      this.openBoxes.clear();
-      releasePreviews();
-      this.publish();
-      void this.hydrateAttachments(this.messages);
-    } finally {
-      this.loadingHistory = false;
+    const seq = ++this.historySeq;
+    const generation = this.historyGeneration;
+    const activeAtStart = this.activeTurnId;
+    const liveBefore = new Set(this.messages.map((message) => message.messageId));
+    const collected: HistoryMessage[] = [];
+    let before: string | null = null;
+    for (let page = 0; page < 20; page += 1) {
+      const result: ChatHistoryResult = await this.client.request<ChatHistoryResult>(
+        "chat.history",
+        {
+          limit: 500,
+          before,
+        },
+      );
+      if (seq !== this.historySeq || generation !== this.historyGeneration) return;
+      const batch = result.messages ?? [];
+      collected.unshift(...batch);
+      const next: string | null = result.next_cursor ?? null;
+      if (!next || next === before) break;
+      before = next;
     }
+    if (seq !== this.historySeq || generation !== this.historyGeneration) return;
+    const loaded = this.foldHistory(collected);
+    const loadedIds = new Set(loaded.map((message) => message.messageId));
+    // Keep live messages that arrived while history was being fetched.
+    const live = this.messages.filter(
+      (message) =>
+        !liveBefore.has(message.messageId) && !loadedIds.has(message.messageId),
+    );
+    this.messages = [...loaded, ...live];
+    for (const turnId of [...this.openBoxes.keys()]) {
+      if (turnId !== this.activeTurnId) this.openBoxes.delete(turnId);
+    }
+    for (const turnId of [...this.buffers.keys()]) {
+      if (turnId !== this.activeTurnId) this.buffers.delete(turnId);
+    }
+    if (this.activeTurnId === activeAtStart) this.activeTurnId = null;
+    if (live.length === 0) releasePreviews();
+    this.publish();
+    void this.hydrateAttachments(this.messages);
   }
 
   /**
@@ -530,7 +546,13 @@ export class ChatController {
   }
 
   private async deliverQueued(item: QueuedMessage, attempt: number): Promise<void> {
+    const stillQueued = (): boolean =>
+      this.queue.some((candidate) => candidate.id === item.id);
     try {
+      if (!stillQueued()) {
+        this.delivering.delete(item.id);
+        return;
+      }
       await this.sendTo(item.text);
       this.delivering.delete(item.id);
       const index = this.queue.findIndex((candidate) => candidate.id === item.id);
@@ -542,6 +564,10 @@ export class ChatController {
       // briefly; the item stays visible in the queue the whole time.
       if (protocolErrorCode(error) === "busy" && attempt < 4) {
         await new Promise((resolve) => setTimeout(resolve, 250 * 2 ** attempt));
+        if (!stillQueued()) {
+          this.delivering.delete(item.id);
+          return;
+        }
         await this.deliverQueued(item, attempt + 1);
         return;
       }

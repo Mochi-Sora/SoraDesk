@@ -251,6 +251,9 @@ async fn run_connected(
             }
         };
 
+    // Drop any frames queued while the previous socket was down: they would
+    // reach the server before the new core.hello and fail authentication.
+    while receiver.try_recv().is_ok() {}
     mark(app, state, token, "connected", None, Some(0));
 
     loop {
@@ -368,7 +371,15 @@ pub fn disconnect(app: AppHandle, state: State<'_, WsState>) {
 #[tauri::command]
 pub fn send(state: State<'_, WsState>, frame: String) -> Result<(), String> {
     let sender = match state.inner.lock() {
-        Ok(guard) => guard.as_ref().map(|session| session.sender.clone()),
+        Ok(guard) => guard.as_ref().and_then(|session| {
+            // Only accept frames while the socket is live; queued frames from a
+            // reconnect window would arrive before the new hello and fail.
+            if session.state == "connected" {
+                Some(session.sender.clone())
+            } else {
+                None
+            }
+        }),
         Err(_) => None,
     };
     match sender {

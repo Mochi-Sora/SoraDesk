@@ -306,13 +306,38 @@ const actions: Actions = {
     toast("Pinned SSH host key cleared; the next connection will trust the server key again");
   },
   async deleteProfile(id) {
+    const before = store.get();
+    const live = ["connected", "connecting", "reconnecting"].includes(
+      before.status.state,
+    );
+    const connectedToDeleted = client.profileId() === id;
     const profiles = await deleteProfileRequest(id);
     store.set({ profiles });
+    if (connectedToDeleted) {
+      if (live) await client.disconnect();
+      chat.reset();
+    } else if (before.profiles.activeId === id) {
+      chat.reset();
+    }
   },
   async setActiveProfile(id) {
+    const before = store.get();
+    const previousId = before.profiles.activeId;
+    const live = ["connected", "connecting", "reconnecting"].includes(
+      before.status.state,
+    );
     const profiles = await setActiveProfileRequest(id);
-    chat.reset();
     store.set({ profiles });
+    if (id === previousId) return;
+    if (live) {
+      await client.disconnect();
+      chat.reset();
+      if (id) await actions.connect(id);
+      return;
+    }
+    chat.reset();
+    const active = profiles.profiles.find((profile) => profile.id === id) ?? null;
+    if (active) client.adopt(active);
   },
   async forgetToken(profileId) {
     const profiles = await setDeviceTokenRequest(profileId, null);
@@ -425,11 +450,16 @@ client.onPairing((pairing) => {
   store.set({ pairing });
 });
 
+client.onDeviceToken((_token, profiles) => {
+  store.set({ profiles });
+});
+
 client.onHello((result) => {
   adoptGatewayLimits(result.limits);
+  const wasPaired = store.get().paired;
   store.set({ paired: result.paired, features: result.features ?? [] });
+  if (result.paired && !wasPaired) toast("SoraDesk is paired");
   if (result.paired) {
-    toast("SoraDesk is paired");
     void chat
       .loadHistory()
       .catch((error: unknown) => toast(`history: ${errorText(error)}`, "error"));
@@ -494,7 +524,10 @@ const init = async (): Promise<void> => {
     if (active) client.adopt(active);
     try {
       const status = await client.currentStatus();
-      if (status) store.set({ status });
+      if (status) {
+        store.set({ status });
+        if (status.state === "connected") client.hello();
+      }
     } catch {
       // The status event stream will update us once a connection starts.
     }

@@ -26,7 +26,6 @@ from sora_agent.channels.chat import CHAT_SYSTEM_PROMPT, ChatHandler
 from sora_agent.channels.sessions import UnifiedSessionStore
 from sora_agent.channels.types import (
     STREAM_DELTA_KIND,
-    STREAM_END_KIND,
     InboundMessage,
     OutboundMessage,
     TurnReply,
@@ -203,30 +202,49 @@ class _StreamEntry:
 
 
 class TurnStream:
-    """Diff cumulative chat snapshots into protocol ``delta`` / ``message`` frames."""
+    """Render one turn as a single assistant box.
+
+    Provider steps within a turn can stream separately (for example narration
+    before a tool call), but they all share one ``message_id``: a new step or a
+    replaced snapshot clears the box with ``replaced: true`` and streams into
+    it again. ``finish()`` emits the one authoritative ``message`` frame whose
+    text matches what SoraAgent persists in the conversation history.
+    """
 
     def __init__(self, session_id: str, turn_id: str, emit: Emit) -> None:
         self.session_id = session_id
         self.turn_id = turn_id
         self.emit = emit
-        self._entries: dict[str, _StreamEntry] = {}
+        self._entry: _StreamEntry | None = None
+        self._stream_id: str | None = None
         self._counter = 0
         self._emitted = 0
 
     def on_outbound(self, outbound: OutboundMessage) -> None:
         metadata = outbound.metadata if isinstance(outbound.metadata, dict) else {}
-        kind = metadata.get("kind")
+        if metadata.get("kind") != STREAM_DELTA_KIND:
+            # STREAM_END closes a provider step; the turn stays open until
+            # finish() sends the one authoritative final message.
+            return
         stream_id = str(metadata.get("stream_id") or "default")
-        if kind == STREAM_DELTA_KIND:
-            self._delta(stream_id, outbound.content)
-        elif kind == STREAM_END_KIND:
-            self._finish_entry(stream_id)
+        self._delta(stream_id, outbound.content)
 
     def _delta(self, stream_id: str, snapshot: str) -> None:
-        entry = self._entries.get(stream_id)
-        if entry is None or entry.done:
+        entry = self._entry
+        if entry is None:
             entry = _StreamEntry(message_id=self._next_id())
-            self._entries[stream_id] = entry
+            self._entry = entry
+            self._stream_id = stream_id
+        elif stream_id != self._stream_id:
+            # A new provider step: replace the live box contents with this
+            # step's text instead of opening a second assistant box.
+            self._stream_id = stream_id
+            if entry.text:
+                self._replace(entry)
+            entry.text = snapshot
+            if snapshot:
+                self._emit_delta(entry, snapshot)
+            return
         if snapshot == entry.text:
             return
         if snapshot.startswith(entry.text):
@@ -234,55 +252,50 @@ class TurnStream:
         else:
             # The handler replaced the snapshot (provider recovery).  Ask the
             # client to clear the box, then stream the new text into it.
-            self.emit(
-                "message",
-                {
-                    "session_id": self.session_id,
-                    "turn_id": self.turn_id,
-                    "message_id": entry.message_id,
-                    "role": "assistant",
-                    "text": "",
-                    "ts": _now_ms(),
-                    "replaced": True,
-                },
-            )
+            self._replace(entry)
             delta = snapshot
-            entry.text = ""
         entry.text = snapshot
         if delta:
-            self.emit(
-                "delta",
-                {
-                    "session_id": self.session_id,
-                    "turn_id": self.turn_id,
-                    "message_id": entry.message_id,
-                    "text_delta": delta,
-                },
-            )
+            self._emit_delta(entry, delta)
 
-    def _finish_entry(self, stream_id: str) -> None:
-        entry = self._entries.get(stream_id)
-        if entry is None or entry.done:
-            return
-        self._emit_final(entry)
-        entry.done = True
+    def _replace(self, entry: _StreamEntry) -> None:
+        entry.text = ""
+        self.emit(
+            "message",
+            {
+                "session_id": self.session_id,
+                "turn_id": self.turn_id,
+                "message_id": entry.message_id,
+                "role": "assistant",
+                "text": "",
+                "ts": _now_ms(),
+                "replaced": True,
+            },
+        )
+
+    def _emit_delta(self, entry: _StreamEntry, delta: str) -> None:
+        self.emit(
+            "delta",
+            {
+                "session_id": self.session_id,
+                "turn_id": self.turn_id,
+                "message_id": entry.message_id,
+                "text_delta": delta,
+            },
+        )
 
     def finish(self, final_text: str) -> None:
-        for stream_id in list(self._entries):
-            self._finish_entry(stream_id)
-        text = final_text.strip()
-        if text and not any(
-            entry.text.strip() == text for entry in self._entries.values()
-        ):
-            entry = _StreamEntry(message_id=self._next_id(), text=final_text)
-            self._entries[f"final:{self._counter}"] = entry
-            self._emit_final(entry, done=True)
-
-    def _emit_final(self, entry: _StreamEntry, *, done: bool = False) -> None:
-        text = entry.text
+        text = final_text if final_text.strip() else (
+            self._entry.text if self._entry is not None else ""
+        )
         if not text.strip():
             return
-        entry.done = done or entry.done
+        entry = self._entry
+        if entry is None:
+            entry = _StreamEntry(message_id=self._next_id())
+            self._entry = entry
+        entry.text = text
+        entry.done = True
         self._emitted += 1
         self.emit(
             "message",
@@ -446,6 +459,8 @@ class DesktopRuntime:
         emit: Emit,
     ) -> TurnOutcome:
         session_id = UNIFIED_SESSION_ID
+        with self._lock:
+            self._cancelled.discard(session_id)
         stream = TurnStream(session_id, turn_id, emit)
         context = TurnContext(
             session_id=session_id,
@@ -478,12 +493,13 @@ class DesktopRuntime:
             _TURN.context = None
 
     def cancel(self, session_id: str | None = None) -> bool:
-        with self._lock:
-            self._cancelled.add(UNIFIED_SESSION_ID)
         stopped = self.handler.cancel()
         cancel = getattr(self.approvals, "cancel", None)
         if callable(cancel):
             stopped = cancel(UNIFIED_SESSION_ID) or stopped
+        if stopped:
+            with self._lock:
+                self._cancelled.add(UNIFIED_SESSION_ID)
         return bool(stopped)
 
     def close(self) -> None:

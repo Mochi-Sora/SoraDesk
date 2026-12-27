@@ -19,7 +19,7 @@ import {
   type RequestFrame,
   type RequestType,
 } from "../protocol";
-import { devPort, isTauri, setDeviceToken, type Profile } from "./profiles";
+import { devPort, isTauri, setDeviceToken, type Profile, type ProfilesState } from "./profiles";
 import { fromV2Frame, toV2Request } from "../protocolV2";
 
 export type ConnectionState =
@@ -85,6 +85,9 @@ export class Client {
   private token: string | null = null;
   private bridge: Promise<void> | null = null;
   private helloInFlight = false;
+  private transportConnected = false;
+  private epoch = 0;
+  private readonly tokenHandlers = new Set<(token: string, profiles: ProfilesState) => void>();
 
   // Browser-dev backend only.
   private socket: WebSocket | null = null;
@@ -108,9 +111,27 @@ export class Client {
     return addTo(this.pairingHandlers, handler);
   }
 
+  /** Notified after a device token is persisted, with the updated profile list. */
+  onDeviceToken(handler: (token: string, profiles: ProfilesState) => void): () => void {
+    this.tokenHandlers.add(handler);
+    return () => {
+      this.tokenHandlers.delete(handler);
+    };
+  }
+
+  /** The profile the current connection belongs to, if any. */
+  profileId(): string | null {
+    return this.profile?.id ?? null;
+  }
+
   async connect(profile: Profile): Promise<void> {
+    const sameProfile = this.profile?.id === profile.id;
+    this.epoch += 1;
+    this.helloInFlight = false;
+    this.transportConnected = false;
+    this.rejectAll("reconnecting");
     this.profile = profile;
-    this.token = profile.token ?? null;
+    this.token = profile.token ?? (sameProfile ? this.token : null);
     this.manualClose = false;
     this.emitPairing(null);
     if (isTauri) {
@@ -135,6 +156,9 @@ export class Client {
   async disconnect(): Promise<void> {
     this.manualClose = true;
     this.clearRetry();
+    this.epoch += 1;
+    this.helloInFlight = false;
+    this.transportConnected = false;
     if (isTauri) {
       await invoke("disconnect");
     } else {
@@ -148,7 +172,14 @@ export class Client {
   /** Current status as known by the Rust side (used on startup). */
   async currentStatus(): Promise<StatusPayload | null> {
     if (!isTauri) return null;
-    return invoke<StatusPayload | null>("connection_status");
+    const status = await invoke<StatusPayload | null>("connection_status");
+    this.transportConnected = status?.state === "connected";
+    return status;
+  }
+
+  /** Send hello on an already-connected transport (e.g. Rust auto-connect). */
+  hello(): void {
+    void this.sendHello();
   }
 
   /** Send a request frame and resolve with its response result. */
@@ -190,9 +221,18 @@ export class Client {
   private async ensureBridge(): Promise<void> {
     this.bridge ??= (async () => {
       await listen<StatusPayload>("soradesk://status", (event) => {
-        this.emitStatus(event.payload);
-        if (event.payload.state === "connected") {
+        const status = event.payload;
+        this.transportConnected = status.state === "connected";
+        this.emitStatus(status);
+        if (status.state === "connected") {
           void this.sendHello();
+        } else if (
+          status.state === "reconnecting" ||
+          status.state === "disconnected" ||
+          status.state === "unauthorized" ||
+          status.state === "error"
+        ) {
+          this.handleConnectionLoss(status.detail ?? `connection ${status.state}`);
         }
       });
       await listen<EventFrame>("soradesk://frame", (event) => {
@@ -200,6 +240,12 @@ export class Client {
       });
     })();
     await this.bridge;
+  }
+
+  private handleConnectionLoss(reason: string): void {
+    this.epoch += 1;
+    this.helloInFlight = false;
+    this.rejectAll(reason);
   }
 
   private async writeFrame(frame: RequestFrame): Promise<void> {
@@ -216,8 +262,9 @@ export class Client {
   }
 
   private async sendHello(): Promise<void> {
-    if (this.helloInFlight) return;
+    if (!this.transportConnected || this.helloInFlight) return;
     this.helloInFlight = true;
+    const epoch = this.epoch;
     try {
       const result = await this.request<HelloResult>(
         "hello",
@@ -227,10 +274,14 @@ export class Client {
         },
         15_000,
       );
+      if (epoch !== this.epoch) return;
       if (result.paired) {
         this.emitPairing(null);
         if (result.device_token && result.device_token !== this.token) {
           this.token = result.device_token;
+          if (this.profile) {
+            this.profile = { ...this.profile, token: result.device_token };
+          }
           await this.persistToken(result.device_token);
         }
       } else if (result.pairing) {
@@ -240,12 +291,14 @@ export class Client {
           reason: result.reason ?? null,
         });
       }
+      if (epoch !== this.epoch) return;
       for (const handler of this.helloHandlers) handler(result);
     } catch (error) {
+      if (epoch !== this.epoch) return;
       const message = error instanceof Error ? error.message : String(error);
       this.emitStatus({ state: "error", detail: message });
     } finally {
-      this.helloInFlight = false;
+      if (epoch === this.epoch) this.helloInFlight = false;
     }
   }
 
@@ -275,7 +328,10 @@ export class Client {
       const token = typeof frame.event.device_token === "string" ? frame.event.device_token : null;
       if (token) {
         this.token = token;
-        void this.persistToken(token).then(() => this.sendHello());
+        if (this.profile) this.profile = { ...this.profile, token };
+        void this.persistToken(token).then(() => {
+          if (this.transportConnected) void this.sendHello();
+        });
       }
       return;
     }
@@ -290,7 +346,10 @@ export class Client {
   private async persistToken(token: string | null): Promise<void> {
     if (!this.profile) return;
     try {
-      await setDeviceToken(this.profile.id, token);
+      const profiles = await setDeviceToken(this.profile.id, token);
+      if (token) {
+        for (const handler of this.tokenHandlers) handler(token, profiles);
+      }
     } catch (error) {
       console.warn("soradesk: failed to persist the device token", error);
     }
@@ -316,6 +375,7 @@ export class Client {
 
   private openBrowserSocket(): void {
     const port = devPort();
+    this.transportConnected = false;
     this.emitStatus({
       state: this.retryAttempt > 0 ? "reconnecting" : "connecting",
       mode: "local",
@@ -325,6 +385,7 @@ export class Client {
     this.socket = socket;
     socket.onopen = () => {
       this.retryAttempt = 0;
+      this.transportConnected = true;
       this.emitStatus({ state: "connected", mode: "local", attempt: 0 });
       void this.sendHello();
     };
@@ -338,6 +399,11 @@ export class Client {
     };
     socket.onclose = (event) => {
       this.socket = null;
+      const wasConnected = this.transportConnected;
+      this.transportConnected = false;
+      this.helloInFlight = false;
+      this.epoch += 1;
+      this.rejectAll("connection lost");
       if (this.manualClose) {
         this.emitStatus({ state: "disconnected" });
         return;
@@ -358,7 +424,7 @@ export class Client {
         state: "reconnecting",
         mode: "local",
         attempt: this.retryAttempt,
-        detail: "connection lost",
+        detail: wasConnected ? "connection lost" : undefined,
       });
       const delay = Math.min(30_000, 1000 * 2 ** (this.retryAttempt - 1)) + Math.random() * 500;
       this.retryTimer = setTimeout(() => this.openBrowserSocket(), delay);
