@@ -6,9 +6,11 @@ Tauri client using Sora Protocol v2 only.
 The bridge is a thin adapter, not a second agent: it builds SoraAgent's own
 provider, tools, memory, identity, calendar, the unified conversation store, and `ChatHandler`, then
 translates the handler's cumulative stream snapshots into protocol `delta`
-events and one authoritative `message` per segment. Streaming is enabled by
-default; when it is disabled or the provider cannot stream, the bridge sends a
-single complete `message` event instead.
+events and one assistant box per turn. Provider steps reuse one `message_id`
+(a step change sends `replaced: true` and streams again), and the turn ends
+with one authoritative `message` whose text matches SoraAgent's persisted
+reply. Streaming is enabled by default; when it is disabled or the provider
+cannot stream, the bridge sends a single complete `message` event instead.
 
 ## Protocol
 
@@ -18,8 +20,9 @@ bridge's `DeviceLedger`, and events are delivered to `events.subscribe`
 subscribers. The v1 wire path was removed with SoraAgent 0.4.4; a v1 frame is
 rejected with `core.protocol_mismatch` and close code 4400.
 
-Tests: `tests/v2_smoke.py` covers the handshake, chat, history, media,
-read-only views, pairing, and a live SoraAvatar-style observer on a real
+Tests: `tests/v2_smoke.py` covers the handshake, chat, history, scope
+enforcement, history parameter validation, media, read-only views, the
+single-box turn stream, pairing, and a live SoraAvatar-style observer on a real
 `websockets` client. The client translation is covered by
 [`../dev/v2-smoke.mjs`](../dev/v2-smoke.mjs).
 
@@ -128,9 +131,14 @@ no SoraAgent config found; using desktop defaults (local features on, provider=m
   injection, so the client queues text while a turn runs.
 - Streaming follows both `streaming` in the bridge config and SoraAgent's
   `features.streaming` / `SORA_STREAMING` setting. Deltas are coalesced by the
-  handler; the bridge diffs cumulative snapshots before emitting them.
+  handler; the bridge diffs cumulative snapshots before emitting them, keeps one
+  `message_id` per turn, and emits one final `message` when the turn ends.
+- `chat.history` and `media.fetch` require `chat:read`; `calendar.list` also
+  requires `chat:read`. `chat.send`/`chat.interrupt`/`chat.approve`/`chat.deny`,
+  `specialists.*`, and `media.upload` require `chat`. Observe-only tokens can
+  subscribe to events but cannot call these endpoints.
 - `calendar.list` is read-only and backed by SoraAgent's local calendar.
 - `memory.stats` reports SoraAgent's `memory.doctor()` shape plus database and
   daily-store byte sizes.
-- One active turn for the unified conversation; `turn.interrupt` cancels the running turn and
+- One active turn for the unified conversation; `chat.interrupt` cancels the running turn and
   denies any pending approval.
