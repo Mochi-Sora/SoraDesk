@@ -2,7 +2,7 @@
 
 All notable changes to SoraDesk are documented here.
 
-## [Unreleased]
+## [0.3.4] - 2026-12-27
 
 ### Fixed
 

@@ -4185,7 +4185,7 @@ dependencies = [
 
 [[package]]
 name = "soradesk"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "android-native-keyring-store",
  "apple-native-keyring-store",
