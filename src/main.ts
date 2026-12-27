@@ -57,6 +57,7 @@ const initialState: AppState = {
 const store = createStore(initialState);
 const client = new Client();
 const chat = new ChatController(client, store, (message, kind) => toast(message, kind));
+let historyUnavailableNotified = false;
 
 // Keep the mobile shell sized to the visual viewport when the keyboard opens.
 if (isMobile) {
@@ -457,12 +458,23 @@ client.onDeviceToken((_token, profiles) => {
 client.onHello((result) => {
   adoptGatewayLimits(result.limits);
   const wasPaired = store.get().paired;
-  store.set({ paired: result.paired, features: result.features ?? [] });
+  const features = result.features ?? [];
+  store.set({ paired: result.paired, features });
   if (result.paired && !wasPaired) toast("SoraDesk is paired");
   if (result.paired) {
-    void chat
-      .loadHistory()
-      .catch((error: unknown) => toast(`history: ${errorText(error)}`, "error"));
+    if (features.includes("chat_history")) {
+      historyUnavailableNotified = false;
+      void chat
+        .loadHistory()
+        .catch((error: unknown) => toast(`history: ${errorText(error)}`, "error"));
+    } else if (!historyUnavailableNotified) {
+      historyUnavailableNotified = true;
+      const version = result.bridge_version ? ` (bridge ${result.bridge_version})` : "";
+      toast(
+        `history unavailable: update the sora-desktop bridge on this host${version}`,
+        "error",
+      );
+    }
   }
 });
 

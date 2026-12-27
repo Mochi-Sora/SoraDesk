@@ -171,6 +171,7 @@ try {
   check("limits translated", typeof result.limits?.max_upload_bytes === "number");
   check("specialists feature derived", result.features?.includes("specialists") === true);
   check("framework_update feature derived", result.features?.includes("framework_update") === true);
+  check("chat_history feature derived", result.features?.includes("chat_history") === true);
 
   const ping = await client.request({ v: 1, id: "p1", type: "ping" });
   check("ping round-trips through v2", ping?.ok === true, JSON.stringify(ping));

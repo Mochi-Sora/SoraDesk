@@ -2,6 +2,28 @@
 
 All notable changes to SoraDesk are documented here.
 
+## [0.3.5] - 2026-12-27
+
+### Fixed
+
+- **Bridge compatibility:** the client derives a `chat_history` feature from the
+  capabilities advertised in `core.hello` and only requests `chat.history` when
+  the bridge supports it. Older bridges (0.3.0/0.3.1) now produce one actionable
+  toast — `history unavailable: update the sora-desktop bridge on this host` —
+  instead of `history: unknown request type: chat.history`, and the unified
+  transcript loads again as soon as a 0.3.2+ bridge is connected.
+- **Bridge self-update:** `sora-desktop update` now upgrades non-editable bridge
+  installations to the bridge version pinned by the installed SoraAgent
+  (git when available, release archive fallback) instead of skipping them with
+  "not an editable checkout".
+
+### Changed
+
+- The `dev/v2-smoke.mjs` client translation smoke test checks the derived
+  `chat_history` feature.
+- The matching bridge requirement is now `sora-desktop` 0.3.5+ with SoraAgent
+  0.5.8+ (0.5.10 recommended).
+
 ## [0.3.4] - 2026-12-27
 
 ### Fixed

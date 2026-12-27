@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import collections
+import importlib
 import importlib.metadata
 import json
 import logging
@@ -13,6 +14,8 @@ import shutil
 import signal
 import subprocess
 import sys
+import tarfile
+import tempfile
 import time
 import urllib.parse
 import urllib.request
@@ -262,14 +265,126 @@ def _editable_checkout(name: str) -> Path | None:
     return checkout
 
 
-def _refresh_bridge() -> bool:
-    """Update an editable bridge checkout and reinstall it in place."""
-    checkout = _editable_checkout("sora-desktop")
-    if checkout is None:
+def _version_key(value: str) -> tuple[int, ...]:
+    parts: list[int] = []
+    for piece in str(value or "").strip().lstrip("vV").split("."):
+        digits = ""
+        for char in piece:
+            if not char.isdigit():
+                break
+            digits += char
+        if not digits:
+            break
+        parts.append(int(digits))
+    return tuple(parts)
+
+
+def _pinned_bridge_version() -> str:
+    """Return the bridge version pinned by the installed SoraAgent."""
+    for module_name in ("sora_agent.cli.setup.bridge", "sora_agent.cli.setup"):
+        try:
+            module = importlib.import_module(module_name)
+        except ImportError:
+            continue
+        value = getattr(module, "SORADESK_BRIDGE_VERSION", "")
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return __version__
+
+
+def _installed_bridge_version() -> str:
+    versions = [__version__]
+    try:
+        versions.append(importlib.metadata.version("sora-desktop"))
+    except importlib.metadata.PackageNotFoundError:
+        pass
+    return max(versions, key=_version_key)
+
+
+def _pip_install_bridge(target: str, *, timeout: float = 600.0) -> bool:
+    """Install the bridge release for ``target`` (git when available, else archive)."""
+    base = [
+        sys.executable,
+        "-m",
+        "pip",
+        "install",
+        "--quiet",
+        "--disable-pip-version-check",
+        "--upgrade",
+    ]
+
+    def run_pip(spec: str) -> tuple[bool, str]:
+        try:
+            installed = subprocess.run(
+                [*base, spec],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=timeout,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return False, str(exc)
+        if installed.returncode == 0:
+            return True, ""
+        detail = (installed.stderr or installed.stdout or "").strip()
+        return False, "\n".join(detail.splitlines()[-8:])
+
+    if shutil.which("git"):
+        ok, detail = run_pip(
+            f"git+https://github.com/Mochi-Sora/SoraDesk@v{target}#subdirectory=bridge"
+        )
+        if ok:
+            return True
+        print(f"warning: git install failed: {detail}", file=sys.stderr)
+
+    url = f"https://github.com/Mochi-Sora/SoraDesk/archive/refs/tags/v{target}.tar.gz"
+    try:
+        with tempfile.TemporaryDirectory(prefix="sora-desktop-bridge-") as tmp:
+            archive = Path(tmp) / "soradesk.tar.gz"
+            with urllib.request.urlopen(url, timeout=60) as response:
+                archive.write_bytes(response.read())
+            with tarfile.open(archive, "r:gz") as bundle:
+                try:
+                    bundle.extractall(tmp, filter="data")
+                except TypeError:  # Python < 3.12
+                    bundle.extractall(tmp)
+            bridge = Path(tmp) / f"SoraDesk-{target}" / "bridge"
+            if not bridge.is_dir():
+                print(
+                    f"warning: archive did not contain SoraDesk-{target}/bridge",
+                    file=sys.stderr,
+                )
+                return False
+            ok, detail = run_pip(str(bridge))
+            if ok:
+                return True
+            print(f"warning: archive install failed: {detail}", file=sys.stderr)
+            return False
+    except (OSError, ValueError, tarfile.TarError) as exc:
         print(
-            "sora-desktop is not an editable checkout; skipped the bridge refresh.",
+            f"warning: could not download the bridge archive: {exc}",
             file=sys.stderr,
         )
+        return False
+
+
+def _refresh_bridge() -> bool:
+    """Update an editable checkout, or upgrade an installed bridge to the pin."""
+    checkout = _editable_checkout("sora-desktop")
+    if checkout is None:
+        installed = _installed_bridge_version()
+        target = _pinned_bridge_version()
+        if _version_key(target) <= _version_key(installed):
+            print(f"sora-desktop bridge {installed} is already current.")
+            return True
+        print(f"Upgrading the sora-desktop bridge from {installed} to {target}...")
+        if not _pip_install_bridge(target):
+            print(
+                "warning: could not upgrade the sora-desktop bridge.",
+                file=sys.stderr,
+            )
+            return False
+        print("Bridge package upgraded.")
         return True
     repo = checkout.parent if checkout.name == "bridge" else checkout
     if (repo / ".git").exists():

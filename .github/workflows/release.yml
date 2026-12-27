@@ -131,15 +131,16 @@ jobs:
             - **Update SoraAgent** from Settings → Local desktop bridge: runs `sora update`, then restarts the bridge so the new framework loads
             - **Update remote SoraAgent** for SSH and direct-IP profiles: the bridge updates SoraAgent and restarts, and SoraDesk reconnects automatically
             - **Update over SSH** fallback for hosts whose bridge predates remote updates
-            - `sora-desktop update` also refreshes an editable bridge checkout
+            - **Bridge compatibility:** history loading checks the bridge's `chat.history` capability and shows an upgrade hint instead of `unknown request type: chat.history` on old bridges
+            - `sora-desktop update` refreshes editable checkouts and upgrades non-editable bridge installs to the SoraAgent-pinned version
             - Specialists management for SoraAgent delegation agents
             - Local, supervised SSH-tunnel, and opt-in direct-IP connections
             - Streaming replies, tool approvals, attachments, and voice notes
             - **iOS and Android targets:** responsive mobile shell, in-app `russh` SSH tunnels, direct `wss://` profiles, and Keychain/Keystore-backed token and key storage
             - Signed updater artifacts for in-app desktop updates
-            - **Upgrade note:** SoraDesk 0.3.4 requires SoraAgent 0.5.8+ and the matching `sora-desktop` bridge 0.3.4+
+            - **Upgrade note:** SoraDesk 0.3.5 requires SoraAgent 0.5.8+ (0.5.10 recommended) and the matching `sora-desktop` bridge 0.3.5+
 
-            **Requirements:** SoraAgent 0.5.8+ and the matching `sora-desktop` bridge 0.3.4+. See the README for setup.
+            **Requirements:** SoraAgent 0.5.8+ (0.5.10 recommended) and the matching `sora-desktop` bridge 0.3.5+. See the README for setup.
 
             ### Install
 

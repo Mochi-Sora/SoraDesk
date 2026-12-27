@@ -155,6 +155,7 @@ function translateHello(result: Record<string, unknown>): HelloResult {
     features.push("specialists");
   }
   if (capabilities.includes("core.update")) features.push("framework_update");
+  if (capabilities.includes("chat.history")) features.push("chat_history");
 
   const limits: GatewayLimits = {};
   if (typeof rawLimits.max_upload_bytes === "number") {
