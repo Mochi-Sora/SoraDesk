@@ -2,7 +2,7 @@
 
 All notable changes to SoraDesk are documented here.
 
-## [Unreleased]
+## [0.3.6] - 2026-12-28
 
 ### Added
 
@@ -13,6 +13,11 @@ All notable changes to SoraDesk are documented here.
   `**`/`##`/`|` syntax. Rendering uses `marked` with DOMPurify sanitization
   (only `http(s)`/`mailto` links and `http(s)`/`data:image` images survive;
   external links open in a new window) and Obsidian-style bubble styles.
+
+### Changed
+
+- The matching bridge requirement is now `sora-desktop` 0.3.6+ with SoraAgent
+  0.5.8+ (0.5.11 recommended).
 
 ## [0.3.5] - 2026-12-27
 

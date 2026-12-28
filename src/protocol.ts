@@ -2,7 +2,7 @@
 // translates between these shapes and the v2 envelope. Both transports and every
 // view go through this module.
 
-export const APP_VERSION = "0.3.5";
+export const APP_VERSION = "0.3.6";
 
 export type RequestType =
   | "hello"

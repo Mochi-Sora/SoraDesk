@@ -124,6 +124,7 @@ jobs:
             SoraDesk is a native Tauri v2 client for the SoraAgent runtime on desktop and mobile.
 
             - Chat, specialists, calendar, memories, and settings
+            - **Markdown rendering in chat:** model replies and history render as GitHub-flavoured Markdown — headings, emphasis, lists, task-list checkboxes, tables, code blocks, links, images — with sanitized HTML and Obsidian-style bubble styling
             - **Reliability fixes:** hello/auto-connect/reconnect and token persistence stay in sync across reconnects; history reloads are sequenced and preserve live messages; reset clears queued messages; changing the active profile reconnects; one assistant turn renders as one box
             - **Scope enforcement:** `specialists.*` and `media.upload` require `chat`; `chat.history`, `calendar.list`, and `media.fetch` require `chat:read`
             - **Single-session history:** the bridge reads SoraAgent's `~/.sora_agent/session/history.json` fresh on every `chat.history`, and the client reloads the full transcript on every connect and profile switch
@@ -138,9 +139,9 @@ jobs:
             - Streaming replies, tool approvals, attachments, and voice notes
             - **iOS and Android targets:** responsive mobile shell, in-app `russh` SSH tunnels, direct `wss://` profiles, and Keychain/Keystore-backed token and key storage
             - Signed updater artifacts for in-app desktop updates
-            - **Upgrade note:** SoraDesk 0.3.5 requires SoraAgent 0.5.8+ (0.5.10 recommended) and the matching `sora-desktop` bridge 0.3.5+
+            - **Upgrade note:** SoraDesk 0.3.6 requires SoraAgent 0.5.8+ (0.5.11 recommended) and the matching `sora-desktop` bridge 0.3.6+
 
-            **Requirements:** SoraAgent 0.5.8+ (0.5.10 recommended) and the matching `sora-desktop` bridge 0.3.5+. See the README for setup.
+            **Requirements:** SoraAgent 0.5.8+ (0.5.11 recommended) and the matching `sora-desktop` bridge 0.3.6+. See the README for setup.
 
             ### Install
 
