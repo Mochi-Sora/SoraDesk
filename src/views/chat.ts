@@ -4,6 +4,7 @@
 import { button, el, type ViewContext, type ViewModule } from "../app";
 import { protocolErrorCode } from "../chat";
 import { formatClock } from "../format";
+import { renderMarkdown } from "../markdown";
 import {
   createPending,
   filesFrom,
@@ -108,6 +109,16 @@ export const chatView: ViewModule = {
     const pairingBanner = el("div", "banner pairing hidden");
     const emptyState = el("div", "empty-state");
     const messagesEl = el("div", "messages");
+    // Open rendered Markdown links in the system browser instead of navigating
+    // the webview away from the app.
+    messagesEl.addEventListener("click", (event) => {
+      const anchor = (event.target as Element | null)?.closest("a");
+      if (!anchor) return;
+      const href = anchor.getAttribute("href") ?? "";
+      if (!/^(https?:|mailto:)/i.test(href)) return;
+      event.preventDefault();
+      window.open(href, "_blank", "noopener,noreferrer");
+    });
     const waitingEl = el("div", "chat-waiting hidden");
     waitingEl.append(
       el("span", "waiting-dots", "•••"),
@@ -204,7 +215,9 @@ export const chatView: ViewModule = {
       }
       if (entry.text !== message.text) {
         entry.text = message.text;
-        entry.bodyEl.textContent = message.text;
+        entry.bodyEl.innerHTML = message.text
+          ? renderMarkdown(message.text)
+          : "";
       }
       if (entry.streaming !== message.streaming) {
         entry.streaming = message.streaming;

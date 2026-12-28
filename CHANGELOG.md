@@ -2,6 +2,18 @@
 
 All notable changes to SoraDesk are documented here.
 
+## [Unreleased]
+
+### Added
+
+- **Markdown rendering in chat:** model replies (and history) now render as
+  GitHub-flavoured Markdown — headings, bold/italic/strikethrough, ordered and
+  unordered lists, task-list checkboxes, blockquotes, tables, inline code and
+  fenced code blocks, links, and images — instead of raw text with literal
+  `**`/`##`/`|` syntax. Rendering uses `marked` with DOMPurify sanitization
+  (only `http(s)`/`mailto` links and `http(s)`/`data:image` images survive;
+  external links open in a new window) and Obsidian-style bubble styles.
+
 ## [0.3.5] - 2026-12-27
 
 ### Fixed

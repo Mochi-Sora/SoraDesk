@@ -31,7 +31,7 @@
 
 - a Tauri v2 desktop and mobile app: a Rust transport shell and a vanilla TypeScript UI;
 - a client for one SoraAgent runtime, with the same protocol locally, over SSH, or over TLS;
-- a place to chat over one continuous conversation, manage persistent Specialists, use the calendar, search memories, and approve consequential tool calls;
+- a place to chat over one continuous conversation, manage persistent Specialists, use the calendar, search memories, and approve consequential tool calls — model replies render as GitHub-flavoured Markdown (headings, emphasis, lists, task lists, tables, code, links, images);
 - a small front end that deliberately does **not** duplicate the agent's state — the conversation, calendar, memory, and identity stay in SoraAgent.
 
 **It is not**
@@ -233,6 +233,7 @@ SoraDesk/
 │   ├── protocol.ts        # internal UI frame shapes
 │   ├── protocolV2.ts      # internal shapes ↔ Sora Protocol v2 envelope
 │   ├── chat.ts            # events → transcript (streaming, tools, approvals, one box per turn)
+│   ├── markdown.ts        # model Markdown → sanitized, Obsidian-style HTML
 │   ├── media.ts           # attachments: classify, base64, upload, voice notes
 │   ├── connection/        # client, profiles, bridge CLI helpers
 │   └── views/             # chat, calendar, memories, settings
