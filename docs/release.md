@@ -10,6 +10,8 @@ Play.
 
 v0.3.5 is published. The updater key is configured as
 `TAURI_SIGNING_PRIVATE_KEY`, so every release produces signed updater artifacts.
+Android release signing is configured with the `ANDROID_KEYSTORE_*` secrets, so
+tagged builds produce a signed `app-universal-release.apk` that can be sideloaded.
 Apple notarization and Windows Authenticode secrets are not configured yet; the
 v0.3.5 macOS and Windows installers are unsigned. Gatekeeper and SmartScreen will
 warn on first launch. A signed follow-up release will be cut once the certificates
@@ -34,10 +36,10 @@ npm run tauri -- android build --debug --apk --target aarch64 --ci
 The release workflow installs the Android SDK packages (platform/build-tools 37,
 NDK 27.2.12479018) and Rust Android target, builds an Android APK + AAB, and uploads
 them as workflow artifacts and to the draft GitHub release after the desktop publish
-job finishes. When Apple signing
-secrets are present it also builds a signed iOS IPA and uploads it. Without Apple
-secrets the iOS job is skipped; the Android job can still build, but an unsigned
-release APK/AAB is not suitable for store distribution.
+job finishes. With the Android signing secrets below configured, the APK is signed
+with the release keystore; without them Gradle emits an unsigned APK/AAB that is only
+usable for testing. When Apple signing secrets are present it also builds a signed
+iOS IPA and uploads it. Without Apple secrets the iOS job is skipped.
 
 ### Android signing
 
@@ -60,6 +62,18 @@ The release workflow creates these files from repository secrets:
 | `ANDROID_KEYSTORE_PASSWORD` | Keystore password |
 | `ANDROID_KEY_ALIAS` | Key alias |
 | `ANDROID_KEY_PASSWORD` | Key password |
+
+The release keystore for this checkout was generated at:
+
+```text
+~/.sora-keys/soradesk-release.keystore
+```
+
+It is a PKCS12 keystore with alias `soradesk`; the password is in
+`~/.sora-keys/credentials.txt` (mode `0600`). Back both up somewhere safe and never
+commit them: Android only installs an update over an existing app when it is signed
+with the same key, so losing the keystore means users must uninstall before
+installing a new build.
 
 ### iOS signing
 

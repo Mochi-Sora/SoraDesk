@@ -23,7 +23,7 @@
 
 **SoraDesk is the native client for [SoraAgent](https://github.com/Mochi-Sora/SoraAgent) on desktop and mobile.** It gives a local or remote SoraAgent runtime a real window or phone app: streaming chat over one unified conversation, Specialists, calendar, memories, attachments, voice notes, approvals, and settings — over a direct local connection, a supervised SSH tunnel, or opt-in direct IP.
 
-> **Status:** v0.3.5 is published for desktop, and the same Tauri v2 project ships iOS and Android targets. SoraDesk is a **client**, not a standalone agent: it needs SoraAgent **0.5.8+** and the matching `sora-desktop` bridge 0.3.5+. Mobile builds have been verified on iOS Simulator and Android Emulator; signed iOS/Android store builds and physical-device validation are still pending. Desktop updater artifacts are signed; macOS and Windows installers are unsigned, so first launch may show a Gatekeeper or SmartScreen warning.
+> **Status:** v0.3.5 is published for desktop, and the same Tauri v2 project ships iOS and Android targets. SoraDesk is a **client**, not a standalone agent: it needs SoraAgent **0.5.8+** and the matching `sora-desktop` bridge 0.3.5+. Mobile builds have been verified on iOS Simulator and Android Emulator; the v0.3.5 Android APK is signed with the release key and ready to sideload, while signed iOS builds and physical-device validation are still pending. Desktop updater artifacts are signed; macOS and Windows installers are unsigned, so first launch may show a Gatekeeper or SmartScreen warning.
 
 ## At a glance
 
@@ -75,9 +75,17 @@
 
 Get the latest build from [GitHub Releases](https://github.com/Mochi-Sora/SoraDesk/releases/latest).
 v0.3.5 ships a universal macOS `.dmg`, a Windows NSIS installer, and Linux
-`.AppImage`, `.deb`, and `.rpm` packages, plus Android APK/AAB builds on tagged
-releases (and a signed iOS IPA when Apple signing secrets are configured). Desktop
-updater artifacts are signed; the macOS and Windows installers are unsigned for now.
+`.AppImage`, `.deb`, and `.rpm` packages, plus a signed Android APK/AAB (and a
+signed iOS IPA when Apple signing secrets are configured). Desktop updater
+artifacts are signed; the macOS and Windows installers are unsigned for now.
+
+- **Android:** download `app-universal-release.apk` from the release, open it on
+the phone, and allow **Install unknown apps** for the browser or file manager when
+prompted. It is signed with the SoraDesk release key and runs on Android 7.0+
+(`minSdk 24`). The `.aab` is for Google Play testing; there is no Play Store
+listing yet.
+- **iOS:** only a signed IPA is attached when Apple signing secrets are configured;
+TestFlight/App Store distribution is still pending.
 
 ## Quickstart
 

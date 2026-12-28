@@ -147,10 +147,10 @@ jobs:
             - **macOS:** download the `.dmg`, open it, and drag SoraDesk to Applications. If macOS warns that the developer cannot be verified, open **System Settings → Privacy & Security** and choose **Open Anyway**.
             - **Windows:** download the `-setup.exe` and run it. If SmartScreen appears, choose **More info → Run anyway**.
             - **Linux:** use the `.AppImage`, `.deb`, or `.rpm`.
-            - **Android:** the attached APK/AAB is a release-tagged build; if Android signing secrets are not configured it is unsigned and intended for testing, not store distribution.
+            - **Android:** download `app-universal-release.apk`, open it on the phone, and allow **Install unknown apps** for the browser or file manager when prompted. It is signed with the SoraDesk release key and runs on Android 7.0+; the attached AAB is for Play testing.
             - **iOS:** a signed IPA is attached only when Apple signing secrets are configured. TestFlight/App Store builds remain gated on Apple Developer signing.
 
-            **Signing:** desktop updater artifacts are signed. Installer code signing, notarization, and mobile store signing are applied when the corresponding repository secrets are configured.
+            **Signing:** desktop updater artifacts and the Android APK are signed. Installer code signing, notarization, and iOS signing are applied when the corresponding repository secrets are configured.
 
             Licensed AGPL-3.0-only.
           releaseDraft: true
