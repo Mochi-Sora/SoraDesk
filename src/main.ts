@@ -2,7 +2,7 @@
 // event wiring between the protocol client, the chat controller, and the store.
 
 import { button, el, type Actions, type ViewContext } from "./app";
-import { ChatController } from "./chat";
+import { ChatController, protocolErrorCode } from "./chat";
 import { Client } from "./connection/client";
 import {
   deleteProfile as deleteProfileRequest,
@@ -24,11 +24,13 @@ import {
   payload,
   type ApprovalPayload,
   type CalendarListResult,
+  type ChatOptionsResult,
   type MemoryStats,
   type SpecialistsListResult,
   type TurnEndPayload,
 } from "./protocol";
 import { createStore, type AppState } from "./store";
+import { closeAllSheets, openSheet } from "./ui/overlay";
 import { chatView } from "./views/chat";
 import { calendarView } from "./views/calendar";
 import { memoriesView } from "./views/memories";
@@ -41,6 +43,7 @@ const initialState: AppState = {
   paired: false,
   pairing: null,
   features: [],
+  chatOptions: null,
   chatBusy: false,
   chatWaiting: false,
   messages: [],
@@ -96,9 +99,30 @@ const routes = [
   { id: "settings", label: "Settings", view: settingsView },
 ];
 const navButtons = new Map<string, HTMLButtonElement>();
+const NAV_ICONS: Record<string, string> = {
+  chat: '<path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v7A2.5 2.5 0 0 1 17.5 15H10l-4.5 4v-4H6.5A2.5 2.5 0 0 1 4 12.5z"/>',
+  calendar:
+    '<rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 9.5h17M8 3.5v3M16 3.5v3"/>',
+  specialists:
+    '<circle cx="9" cy="8" r="3.2"/><path d="M3.5 19a5.5 5.5 0 0 1 11 0"/><circle cx="17" cy="9" r="2.4"/><path d="M15.5 14.6a4.2 4.2 0 0 1 5 4.4"/>',
+  memories:
+    '<path d="M12 4c-2.2-1.6-5-1.4-7 .4v13.2c2-1.8 4.8-2 7-.4 2.2-1.6 5-1.4 7 .4V4.4c-2-1.8-4.8-2-7-.4z"/><path d="M12 4v13.2"/>',
+  settings:
+    '<circle cx="12" cy="12" r="3"/><path d="M12 3.5v2M12 18.5v2M3.5 12h2M18.5 12h2M5.9 5.9l1.4 1.4M16.7 16.7l1.4 1.4M18.1 5.9l-1.4 1.4M7.3 16.7l-1.4 1.4"/>',
+};
+const navIcon = (id: string): SVGSVGElement => {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("class", "nav-icon");
+  svg.setAttribute("aria-hidden", "true");
+  svg.innerHTML = NAV_ICONS[id] ?? NAV_ICONS.chat;
+  return svg;
+};
 for (const route of routes) {
-  const navButton = el("button", "nav-item", route.label);
+  const navButton = el("button", "nav-item");
   navButton.type = "button";
+  navButton.append(navIcon(route.id), el("span", "nav-label", route.label));
+  navButton.title = route.label;
   navButton.onclick = () => navigate(route.id);
   nav.append(navButton);
   navButtons.set(route.id, navButton);
@@ -111,7 +135,8 @@ const topbar = el("header", "topbar");
 const profileSelect = el("select", "select");
 const statusChip = el("span", "status-chip");
 const statusText = el("span", "status-text");
-statusChip.append(statusText);
+const statusMore = el("span", "status-more", "›");
+statusChip.append(statusText, statusMore);
 const connectBtn = button("Connect", "btn primary");
 topbar.append(profileSelect, statusChip, connectBtn);
 const viewHost = el("div", "view-host");
@@ -136,6 +161,7 @@ const renderRoute = (): void => {
   const requested = location.hash.replace(/^#\//, "") || "chat";
   const route = routes.find((candidate) => candidate.id === requested) ?? routes[0];
   if (current?.id === route.id) return;
+  closeAllSheets();
   current?.cleanup();
   viewHost.replaceChildren();
   const cleanup = route.view.mount(viewHost, ctx);
@@ -189,6 +215,49 @@ const actions: Actions = {
   },
   async interrupt() {
     await chat.interrupt();
+  },
+  async editMessage(messageId, text) {
+    try {
+      await chat.editMessage(messageId, text);
+      return true;
+    } catch (error) {
+      const code = protocolErrorCode(error);
+      toast(
+        code === "busy"
+          ? "Sora is answering — try editing again when the turn ends"
+          : `edit failed: ${errorText(error)}`,
+        "error",
+      );
+      void chat.loadHistory().catch(() => undefined);
+      return false;
+    }
+  },
+  async refreshChatOptions() {
+    const state = store.get();
+    if (state.status.state !== "connected" || !state.paired) return;
+    if (!state.features.includes("chat_options")) {
+      store.set({ chatOptions: null });
+      return;
+    }
+    try {
+      const options = await client.request<ChatOptionsResult>("chat.options");
+      store.set({ chatOptions: options });
+    } catch (error) {
+      toast(`model options: ${errorText(error)}`, "error");
+    }
+  },
+  async setChatOptions(changes) {
+    try {
+      const options = await client.request<ChatOptionsResult>(
+        "chat.options.set",
+        changes as Record<string, unknown>,
+      );
+      store.set({ chatOptions: options });
+      return true;
+    } catch (error) {
+      toast(`model settings: ${errorText(error)}`, "error");
+      return false;
+    }
   },
   async refreshCalendar() {
     const state = store.get();
@@ -387,6 +456,43 @@ const statusLabel = (state: AppState): string => {
   }
 };
 
+const openConnectionSheet = (): void => {
+  const state = store.get();
+  const body = el("div", "connection-sheet");
+  body.append(el("p", "connection-status", statusLabel(state)));
+  if (state.status.detail) body.append(el("p", "subtle", state.status.detail));
+  body.append(el("label", "field-label", "Profile"));
+  const select = el("select", "select");
+  for (const profile of state.profiles.profiles) {
+    const option = el("option", undefined, profile.name);
+    option.value = profile.id;
+    select.append(option);
+  }
+  select.value = state.profiles.activeId ?? "";
+  body.append(select);
+  const row = el("div", "sheet-actions");
+  const live = ["connected", "connecting", "reconnecting"].includes(state.status.state);
+  const toggle = button(live ? "Disconnect" : "Connect", live ? "btn ghost" : "btn primary");
+  const sheet = openSheet(body, { title: "Connection", className: "connection-sheet-panel" });
+  toggle.onclick = () => {
+    sheet.close();
+    if (live) void actions.disconnect();
+    else void actions.connect(select.value || undefined);
+  };
+  row.append(toggle);
+  body.append(row);
+  select.onchange = () => {
+    sheet.close();
+    void actions
+      .setActiveProfile(select.value || null)
+      .catch((error: unknown) => toast(errorText(error), "error"));
+  };
+};
+
+statusChip.onclick = () => {
+  if (document.documentElement.classList.contains("is-mobile")) openConnectionSheet();
+};
+
 const renderChrome = (): void => {
   const state = store.get();
   const signature =
@@ -437,7 +543,7 @@ client.onStatus((status) => {
   if (status.state === "disconnected" || status.state === "unauthorized") {
     // Pending approvals belong to a live turn on this connection; once it is gone
     // they can no longer be answered, so do not leave a dead card on screen.
-    store.set({ paired: false, approvals: [] });
+    store.set({ paired: false, approvals: [], chatOptions: null });
   }
   if (status.state === "unauthorized") {
     toast("device token revoked — pair this device again", "error");
@@ -462,6 +568,7 @@ client.onHello((result) => {
   store.set({ paired: result.paired, features });
   if (result.paired && !wasPaired) toast("SoraDesk is paired");
   if (result.paired) {
+    if (features.includes("chat_options")) void actions.refreshChatOptions();
     if (features.includes("chat_history")) {
       historyUnavailableNotified = false;
       void chat
@@ -481,6 +588,10 @@ client.onHello((result) => {
 client.onEvent((frame) => {
   chat.handle(frame);
   switch (frame.type) {
+    case "options.updated": {
+      store.set({ chatOptions: payload<ChatOptionsResult>(frame.event) });
+      break;
+    }
     case "approval": {
       const approval = payload<ApprovalPayload>(frame.event);
       store.set({

@@ -1,0 +1,489 @@
+/* --- mobile shell (0.3.7 rework) -------------------------------------------- */
+
+@media (max-width: 800px), (hover: none) and (pointer: coarse) {
+  html,
+  body {
+    overscroll-behavior: none;
+  }
+
+  #app {
+    grid-template-columns: 1fr;
+    grid-template-rows: 1fr;
+    height: 100vh;
+    height: var(--app-height, 100dvh);
+  }
+
+  .main {
+    order: 1;
+    flex: 1;
+    min-height: 0;
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
+    padding-bottom: calc(58px + env(safe-area-inset-bottom));
+  }
+
+  /* fixed bottom tab bar: five equal items, safe-area aware */
+  .sidebar {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 20;
+    flex-direction: row;
+    align-items: stretch;
+    height: calc(58px + env(safe-area-inset-bottom));
+    padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom)
+      env(safe-area-inset-left);
+    border-right: 0;
+    border-top: 1px solid var(--border);
+    background: rgba(13, 17, 23, 0.96);
+    backdrop-filter: blur(16px);
+    gap: 0;
+  }
+
+  .brand,
+  .sidebar-foot {
+    display: none;
+  }
+
+  .nav {
+    flex-direction: row;
+    width: 100%;
+    gap: 0;
+    overflow: visible;
+  }
+
+  .nav-item {
+    position: relative;
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 56px;
+    padding: 6px 2px;
+    border-radius: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    font-size: 10.5px;
+    white-space: nowrap;
+    text-align: center;
+  }
+
+  .nav-item .nav-icon {
+    width: 22px;
+    height: 22px;
+    display: block;
+  }
+
+  .nav-item.active {
+    background: transparent;
+    color: var(--accent);
+  }
+
+  .nav-item.active::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 24%;
+    right: 24%;
+    height: 2px;
+    border-radius: 0 0 2px 2px;
+    background: var(--accent);
+  }
+
+  .nav-label {
+    line-height: 1;
+  }
+
+  /* compact top bar: the status pill opens the connection sheet */
+  .topbar {
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 8px;
+    padding: calc(8px + env(safe-area-inset-top)) 12px 8px;
+  }
+
+  .topbar .select {
+    display: none;
+  }
+
+  .status-chip {
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: none;
+    min-height: 38px;
+    display: flex;
+    align-items: center;
+    font-size: 12px;
+    cursor: pointer;
+  }
+
+  .status-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .topbar .btn {
+    margin-left: 0;
+    flex: 0 0 auto;
+    min-height: 38px;
+    padding: 8px 12px;
+  }
+
+  .view {
+    padding: 8px 12px 10px;
+    gap: 8px;
+  }
+
+  .view-head {
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .view-title {
+    min-width: 0;
+  }
+
+  .view-title h2 {
+    font-size: 18px;
+  }
+
+  .chat-view .view-title .subtle {
+    display: none;
+  }
+
+  .view-actions {
+    flex: 0 0 auto;
+    gap: 6px;
+  }
+
+  .model-pill {
+    max-width: 46vw;
+    min-height: 36px;
+    padding: 6px 10px;
+    font-size: 11.5px;
+  }
+
+  .btn {
+    min-height: 42px;
+    padding: 8px 12px;
+  }
+
+  .btn.small {
+    min-height: 34px;
+    padding: 5px 10px;
+  }
+
+  /* chat: edge-to-edge bubbles, sticky composer above the tab bar */
+  .chat-view {
+    padding-left: 0;
+    padding-right: 0;
+  }
+
+  .chat-view .view-head {
+    padding: 0 12px;
+  }
+
+  .chat-view .pairing.banner,
+  .chat-view .empty-state,
+  .chat-view .approvals,
+  .chat-view .chat-waiting {
+    margin-left: 12px;
+    margin-right: 12px;
+  }
+
+  .messages {
+    gap: 14px;
+    padding: 2px 12px 6px 12px;
+  }
+
+  .msg {
+    max-width: 100%;
+  }
+
+  .msg-user {
+    align-self: flex-end;
+    max-width: 88%;
+  }
+
+  .msg-user .msg-body {
+    border-bottom-right-radius: 4px;
+  }
+
+  .msg-assistant {
+    align-self: flex-start;
+  }
+
+  .msg-body {
+    padding: 10px 12px;
+    font-size: 15px;
+    line-height: 1.55;
+  }
+
+  .msg-head {
+    padding: 0 2px;
+  }
+
+  .msg-action {
+    opacity: 0.7;
+    min-height: 30px;
+    padding: 3px 9px;
+  }
+
+  .msg-reasoning {
+    max-width: 100%;
+  }
+
+  .reasoning pre {
+    max-height: 160px;
+  }
+
+  .empty-state {
+    font-size: 13px;
+    padding: 8px 4px;
+  }
+
+  .approval {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    border-radius: 12px;
+  }
+
+  .approval-actions {
+    width: 100%;
+    gap: 8px;
+  }
+
+  .approval-actions .btn {
+    flex: 1;
+    min-height: 46px;
+    font-size: 15px;
+  }
+
+  .banner.pairing {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .banner-text {
+    font-size: 13px;
+  }
+
+  .banner-text code {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .pairing-code {
+    align-self: flex-start;
+    font-size: 22px;
+  }
+
+  /* composer */
+  .composer {
+    position: sticky;
+    bottom: 0;
+    padding: 8px 10px 8px;
+    gap: 6px;
+    background: var(--bg);
+    border-top: 1px solid var(--border);
+  }
+
+  .composer-row {
+    gap: 6px;
+    align-items: flex-end;
+  }
+
+  .composer-row .btn {
+    min-height: 46px;
+    padding: 8px 10px;
+  }
+
+  .plus-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 46px;
+    font-size: 20px;
+    line-height: 1;
+    padding: 4px 12px;
+  }
+
+  .composer-row .attach-btn,
+  .composer-row .record-btn {
+    display: none;
+  }
+
+  .composer-input {
+    font-size: 16px;
+    min-height: 46px;
+    max-height: 120px;
+    resize: none;
+    padding: 11px 12px;
+    border-radius: 12px;
+  }
+
+  .edit-bar {
+    font-size: 12px;
+    padding: 8px 10px;
+  }
+
+  .attach-pending {
+    max-width: 100%;
+  }
+
+  .attach-name {
+    max-width: 52vw;
+  }
+
+  .scroll-fab {
+    right: 14px;
+    bottom: 14px;
+    width: 42px;
+    height: 42px;
+  }
+
+  /* lists / cards / settings / specialists / calendar / memories */
+  .list-row {
+    flex-wrap: wrap;
+  }
+
+  .profile-row .btn-row,
+  .specialist-actions {
+    width: 100%;
+  }
+
+  .profile-row .btn-row .btn,
+  .specialist-actions .btn {
+    flex: 1 1 auto;
+    min-height: 42px;
+  }
+
+  .settings-view .settings-scroll {
+    gap: 16px;
+    padding-right: 0;
+  }
+
+  .form,
+  .card,
+  .panel {
+    padding: 12px;
+  }
+
+  .field input,
+  .field select,
+  .field textarea {
+    font-size: 16px;
+    min-height: 44px;
+    padding: 10px;
+  }
+
+  .field input[type="file"] {
+    padding: 8px;
+    max-width: 100%;
+  }
+
+  .field input[type="checkbox"] {
+    min-height: auto;
+    width: 18px;
+    height: 18px;
+    padding: 0;
+  }
+
+  .checkbox-row {
+    min-height: 44px;
+  }
+
+  .kv {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+
+  .kv dt {
+    margin-top: 8px;
+  }
+
+  .kv dt:first-child {
+    margin-top: 0;
+  }
+
+  .card-grid {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+
+  .card-value {
+    font-size: 17px;
+  }
+
+  .pre {
+    font-size: 11px;
+    max-height: 200px;
+  }
+
+  /* every overlay becomes a bottom sheet with large targets */
+  .sheet-panel,
+  .sheet-panel.popover {
+    left: 0;
+    right: 0;
+    top: auto;
+    bottom: 0;
+    transform: none;
+    width: 100%;
+    max-height: 86vh;
+    border-radius: 16px 16px 0 0;
+    border-left: 0;
+    border-right: 0;
+    border-bottom: 0;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  .sheet-row,
+  .model-row,
+  .effort-row {
+    min-height: 48px;
+  }
+
+  .sheet-actions {
+    flex-wrap: wrap;
+  }
+
+  .sheet-actions .btn {
+    flex: 1 1 auto;
+    min-height: 46px;
+  }
+
+  .toasts {
+    left: 10px;
+    right: 10px;
+    bottom: calc(72px + env(safe-area-inset-bottom));
+    max-width: none;
+  }
+
+  /* keyboard open: hide the tab bar and keep the composer above the keys */
+  html.keyboard-open .sidebar {
+    display: none;
+  }
+
+  html.keyboard-open .main {
+    padding-bottom: 0;
+  }
+
+  html.keyboard-open .composer {
+    padding-bottom: 8px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}

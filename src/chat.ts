@@ -24,12 +24,14 @@ import {
   makeId,
   payload,
   type AttachmentMeta,
+  type ChatEditResult,
   type ChatHistoryResult,
   type ChatSendResult,
   type DeltaEvent,
   type EventFrame,
   type FileEditPayload,
   type HistoryMessage,
+  type MessageEditedEvent,
   type MessageEvent,
   type ProgressPayload,
   type ReasoningEndEvent,
@@ -215,6 +217,16 @@ export class ChatController {
     }
   }
 
+  /** Replace a stored user message with new text and start a new turn from it. */
+  async editMessage(messageId: string, text: string): Promise<void> {
+    const result = await this.client.request<ChatEditResult>("chat.edit", {
+      message_id: messageId,
+      text,
+    });
+    this.activeTurnId = result.turn_id;
+    this.publish();
+  }
+
   handle(frame: EventFrame): void {
     switch (frame.type) {
       case "message":
@@ -240,6 +252,9 @@ export class ChatController {
         break;
       case "turn.end":
         this.applyTurnEnd(payload<TurnEndPayload>(frame.event));
+        break;
+      case "message.edited":
+        this.applyMessageEdited(payload<MessageEditedEvent>(frame.event));
         break;
       default:
         break; // Unknown event types must be ignored (forward compatibility).
@@ -370,6 +385,28 @@ export class ChatController {
     const owner = this.lastMessageForTurn(turnId);
     if (owner) owner.progress = text;
     else this.bufferFor(turnId).progress = text;
+    this.publish();
+  }
+
+  private applyMessageEdited(event: MessageEditedEvent): void {
+    const messageId = asString(event.message_id);
+    const index = this.messages.findIndex((message) => message.messageId === messageId);
+    if (index < 0) return;
+    const target = this.messages[index];
+    for (const message of this.messages.slice(index + 1)) {
+      if (!message.turnId) continue;
+      this.openBoxes.delete(message.turnId);
+      this.buffers.delete(message.turnId);
+      if (this.activeTurnId === message.turnId) this.activeTurnId = null;
+    }
+    target.text = asString(event.text);
+    if (typeof event.ts === "number") target.ts = event.ts;
+    target.streaming = false;
+    target.reasoning = [];
+    target.tools = [];
+    target.fileEdits = [];
+    target.progress = null;
+    this.messages = this.messages.slice(0, index + 1);
     this.publish();
   }
 

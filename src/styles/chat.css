@@ -1,0 +1,176 @@
+/* --- chat ---------------------------------------------------------------------- */
+
+.messages {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 4px 6px 4px 2px;
+}
+
+.chat-waiting {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 8px;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.waiting-dots {
+  color: var(--accent);
+  letter-spacing: 2px;
+  animation: pulse 1.2s ease-in-out infinite;
+}
+
+.msg {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: min(780px, 94%);
+}
+
+.msg-user {
+  align-self: flex-end;
+}
+
+.msg-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--text-dim);
+  padding: 0 4px;
+}
+
+.msg-role {
+  font-weight: 600;
+  color: var(--text-dim);
+}
+
+.msg-body {
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 10px 13px;
+}
+
+.msg-user .msg-body {
+  background: var(--accent-soft);
+  border-color: rgba(122, 162, 247, 0.35);
+}
+
+.msg-body:empty {
+  display: none;
+}
+
+
+/* --- model / reasoning pill (protocol 2.3.0) -------------------------------- */
+
+.chat-view {
+  position: relative;
+}
+
+.chat-head {
+  align-items: center;
+}
+
+.model-pill {
+  max-width: 300px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  color: var(--text);
+  border-radius: 999px;
+  padding: 6px 12px;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color 120ms ease, background 120ms ease;
+}
+
+.model-pill:hover {
+  border-color: var(--accent);
+  background: var(--bg-elev-2);
+}
+
+/* --- message actions + edit mode ------------------------------------------- */
+
+.msg-action {
+  margin-left: auto;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-dim);
+  border-radius: 6px;
+  font: inherit;
+  font-size: 11px;
+  padding: 2px 8px;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.msg:hover .msg-action,
+.msg-action:focus-visible {
+  opacity: 1;
+}
+
+.msg-action:hover:not(:disabled) {
+  color: var(--text);
+  border-color: var(--accent);
+}
+
+.msg-action:disabled {
+  cursor: default;
+  opacity: 0.35;
+}
+
+.edit-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.edit-bar.hidden {
+  display: none;
+}
+
+/* --- scroll-to-bottom button ------------------------------------------------ */
+
+.scroll-fab {
+  position: absolute;
+  right: 22px;
+  bottom: 128px;
+  z-index: 5;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--bg-elev-2);
+  color: var(--text);
+  font-size: 17px;
+  line-height: 1;
+  cursor: pointer;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+}
+
+.scroll-fab.hidden {
+  display: none;
+}
+
+.plus-btn {
+  display: none;
+}

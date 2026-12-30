@@ -293,12 +293,22 @@ export class Client {
       }
       if (epoch !== this.epoch) return;
       for (const handler of this.helloHandlers) handler(result);
+      if (result.paired) void this.subscribeChat();
     } catch (error) {
       if (epoch !== this.epoch) return;
       const message = error instanceof Error ? error.message : String(error);
       this.emitStatus({ state: "error", detail: message });
     } finally {
       if (epoch === this.epoch) this.helloInFlight = false;
+    }
+  }
+
+  /** Subscribe to the `chat` topic so cross-client option/edit events arrive. */
+  private async subscribeChat(): Promise<void> {
+    try {
+      await this.request("events.subscribe", { topics: ["chat"] }, 10_000);
+    } catch {
+      // Older bridges or tokens without the observe scope stay single-client.
     }
   }
 

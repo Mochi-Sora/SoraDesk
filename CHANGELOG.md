@@ -2,6 +2,44 @@
 
 All notable changes to SoraDesk are documented here.
 
+## [0.3.7] - 2026-12-30
+
+### Added
+
+- **Model and reasoning selector:** a pill in the chat header shows the active
+  `model · effort` and opens a sheet listing the current provider's models
+  (name, context window, vision) and reasoning-effort choices (Default plus the
+  model's supported efforts). Applying calls `chat.options.set`; changes made
+  from `/reasoning` in the terminal or another client arrive as
+  `chat.options.updated` and keep every surface in sync.
+- **Message editing:** edit any sent user message — after it was sent or after
+  a response was stopped — with a pencil action on desktop and a long-press
+  action sheet on mobile. Editing truncates the transcript at that message and
+  regenerates the reply via `chat.edit`; it is rejected with `chat.busy` while
+  a turn is running, and the history reloads on failure.
+- **Protocol 2.3.0 client support:** `chat.options`, `chat.options.set`,
+  `chat.edit`, and the `chat.options.updated` / `chat.message.edited` events,
+  gated on the bridge's `chat.options` / `chat.edit` capabilities so older
+  bridges show an upgrade hint instead of failing. The client subscribes to the
+  `chat` topic after pairing.
+- **Connection sheet on mobile:** tapping the status pill opens a sheet with the
+  connection/profile switcher instead of a wrapping topbar row.
+
+### Changed
+
+- **Mobile UI rework (iOS and Android):** fixed five-item icon + label bottom
+  tab bar with safe-area padding and keyboard hiding, a compact top bar, bottom
+  sheets for the model selector, connection switcher, attachments, and message
+  actions, a scroll-to-bottom button, full-width approval cards, 16 px inputs,
+  and edge-to-edge chat bubbles that work at 360 px width.
+- **Code organization:** `views/chat.ts` is split into `views/chat/` modules
+  (transcript, messages, model sheet), `views/settings.ts` extracts the profile
+  form, `styles.css` is an `@import` entry over `styles/` section files, and a
+  shared overlay helper (sheets, action rows) lives in `ui/overlay.ts`.
+- **Settings → About** shows `Sora Protocol v2 (spec 2.3.0)`.
+- The matching bridge requirement is now `sora-desktop` 0.3.7+ with SoraAgent
+  0.6.0+.
+
 ## [0.3.6] - 2026-12-28
 
 ### Added

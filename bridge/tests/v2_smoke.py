@@ -26,6 +26,9 @@ TMP = Path(_TMP.name)
 os.environ["SORA_DESKTOP_ROOT"] = str(TMP / "desktop")
 os.environ["SORA_DESKTOP_RUN_ROOT"] = str(TMP / "run")
 os.environ["SORA_SESSION_ROOT"] = str(TMP / "session")
+os.environ["SORA_CONFIG"] = str(TMP / "config.json")
+os.environ["SORA_SECRETS"] = str(TMP / "secrets.env")
+os.environ["SORA_SCHEDULED_DIR"] = str(TMP / "scheduled")
 os.environ["SORA_CALENDAR_DB"] = str(TMP / "calendar.db")
 os.environ["SORA_PROVIDER"] = "mock"
 os.environ["SORA_TOOLS"] = "demo"
@@ -184,6 +187,8 @@ def _hello(token: str | None = None, product: str = "soradesk") -> dict[str, Any
             "chat.send",
             "chat.streaming",
             "chat.history",
+            "chat.options",
+            "chat.edit",
             "memory.stats",
             "calendar.list",
             "specialists.list",
@@ -209,6 +214,8 @@ async def _loopback_session() -> None:
             check("chat scope", "chat" in result["auth"]["scopes"])
             check("update scope", "update" in result["auth"]["scopes"])
             check("chat capability", "chat.send" in result["capabilities"])
+            check("options capability", "chat.options" in result["capabilities"])
+            check("edit capability", "chat.edit" in result["capabilities"])
             check("chat namespace", "chat" in result["namespaces"])
 
             ping = await client.request("core.ping", {"ts": 123})
@@ -262,6 +269,124 @@ async def _loopback_session() -> None:
                 bad_before["error"]["code"] == "core.bad_request",
                 bad_before["error"]["code"],
             )
+
+            print("v2 live options")
+            options = await client.request("chat.options", {})
+            check("options ok", options["ok"] is True, repr(options))
+            check(
+                "options provider",
+                options["result"]["provider"] == "mock",
+                repr(options["result"]),
+            )
+            check(
+                "options catalog lists mock",
+                any(item["id"] == "mock" for item in options["result"]["models"]),
+            )
+            unsupported = await client.request(
+                "chat.options.set", {"reasoning_effort": "high"}
+            )
+            check("unsupported effort rejected", unsupported["ok"] is False)
+            check(
+                "unsupported effort code",
+                unsupported["error"]["code"] == "core.bad_request",
+                unsupported["error"]["code"],
+            )
+            missing = await client.request("chat.options.set", {})
+            check("empty options rejected", missing["ok"] is False)
+            bad_model = await client.request("chat.options.set", {"model": 5})
+            check("non-string model rejected", bad_model["ok"] is False)
+            reset = await client.request("chat.options.set", {"model": None})
+            check("model reset ok", reset["ok"] is True, repr(reset))
+            check("model reset stays mock", reset["result"]["model"] == "mock")
+
+            print("v2 message editing")
+            subscribed = await client.request(
+                "events.subscribe", {"topics": ["chat"]}
+            )
+            check(
+                "subscribed to chat for edit",
+                bool(subscribed["result"]["subscription_id"]),
+            )
+            cleared = await client.request(
+                "chat.options.set", {"reasoning_effort": None}
+            )
+            check("clear effort ok", cleared["ok"] is True, repr(cleared))
+            updated_event = await client.wait_event(
+                "chat.options.updated", {"provider": "mock"}, timeout=5
+            )
+            check(
+                "options update event model",
+                updated_event["event"]["model"] == "mock",
+            )
+            history_for_edit = await client.request("chat.history", {"limit": 100})
+            history_messages = history_for_edit["result"]["messages"]
+            target = next(
+                item for item in history_messages if item["role"] == "user"
+            )
+            check(
+                "history id is persisted id",
+                target["message_id"].startswith("m-"),
+                target["message_id"],
+            )
+            check(
+                "live echo id matches history",
+                target["message_id"] == user_echo["message_id"],
+            )
+            edit = await client.request(
+                "chat.edit",
+                {
+                    "message_id": target["message_id"],
+                    "text": "edited from v2",
+                },
+            )
+            check("edit ok", edit["ok"] is True, repr(edit))
+            check(
+                "edit returns same message id",
+                edit["result"]["message_id"] == target["message_id"],
+            )
+            edit_turn = await client.collect_turn(edit["result"]["turn_id"])
+            check("edited turn completed", edit_turn["end"]["status"] == "completed")
+            check("edited turn streamed assistant", bool(edit_turn["text"].strip()))
+            edited_event = await client.wait_event(
+                "chat.message.edited",
+                {"message_id": target["message_id"]},
+                timeout=5,
+            )
+            check("edited event text", edited_event["event"]["text"] == "edited from v2")
+            edited_history = await client.request("chat.history", {"limit": 100})
+            edited_messages = edited_history["result"]["messages"]
+            check(
+                "history starts at edited message",
+                edited_messages[0]["message_id"] == target["message_id"],
+            )
+            check(
+                "history edited text",
+                edited_messages[0]["text"] == "edited from v2",
+                repr(edited_messages[0]),
+            )
+            check(
+                "no duplicate user message",
+                sum(1 for item in edited_messages if item["role"] == "user") == 1,
+                repr(edited_messages),
+            )
+            check(
+                "assistant regenerated",
+                edited_messages[-1]["role"] == "assistant",
+            )
+            bad_edit = await client.request(
+                "chat.edit", {"message_id": "missing-id", "text": "x"}
+            )
+            check("unknown message rejected", bad_edit["ok"] is False)
+            check(
+                "unknown message code",
+                bad_edit["error"]["code"] == "core.bad_request",
+                bad_edit["error"]["code"],
+            )
+            assistant_id = edited_messages[-1]["message_id"]
+            not_user = await client.request(
+                "chat.edit", {"message_id": assistant_id, "text": "x"}
+            )
+            check("non-user edit rejected", not_user["ok"] is False)
 
             print("v2 history follows the unified file")
             history_path = TMP / "session" / "history.json"

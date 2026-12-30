@@ -8,12 +8,12 @@ Play.
 
 ## Release status
 
-v0.3.6 is published. The updater key is configured as
+v0.3.7 is published. The updater key is configured as
 `TAURI_SIGNING_PRIVATE_KEY`, so every release produces signed updater artifacts.
 Android release signing is configured with the `ANDROID_KEYSTORE_*` secrets, so
 tagged builds produce a signed `app-universal-release.apk` that can be sideloaded.
 Apple notarization and Windows Authenticode secrets are not configured yet; the
-v0.3.6 macOS and Windows installers are unsigned. Gatekeeper and SmartScreen will
+v0.3.7 macOS and Windows installers are unsigned. Gatekeeper and SmartScreen will
 warn on first launch. A signed follow-up release will be cut once the certificates
 are available.
 
@@ -160,7 +160,7 @@ openssl base64 -A -in DeveloperID.p12 -out apple-certificate-base64.txt
 the certificate requires a Mac and a paid Apple Developer account; the CI build runs
 on GitHub's macOS runner. Without these secrets the macOS job still produces an
 ad-hoc-signed build, but Gatekeeper will warn on other machines and the release is
-not notarized. This is the state of the v0.3.6 macOS build.
+not notarized. This is the state of the v0.3.7 macOS build.
 
 The webview records voice notes, so `src-tauri/Info.plist` carries the microphone
 usage string and `src-tauri/Entitlements.plist` grants the hardened-runtime audio
@@ -178,7 +178,7 @@ server.
 
 Without these secrets the Windows job still builds and uploads installers, but they
 are unsigned and SmartScreen will warn until the certificate builds reputation. This
-is the state of the v0.3.6 Windows installer.
+is the state of the v0.3.7 Windows installer.
 
 Encode the `.pfx` as a single line before adding it as a secret:
 
@@ -201,7 +201,7 @@ checkout:
 ```sh
 git init -b main
 git add .
-git commit -m "SoraDesk 0.3.6"
+git commit -m "SoraDesk 0.3.7"
 gh repo create Mochi-Sora/SoraDesk --public --source=. --remote=origin --push
 ```
 
@@ -228,7 +228,7 @@ Set the release secrets (repository → Settings → Secrets and variables → A
 ## Cut a release
 
 1. Bump the version everywhere it is stamped: `package.json` and
-   `package-lock.json` (`npm version 0.3.6 --no-git-tag-version` updates both),
+   `package-lock.json` (`npm version 0.3.7 --no-git-tag-version` updates both),
    `src-tauri/tauri.conf.json`, `src/protocol.ts` (`APP_VERSION`),
    `src-tauri/Cargo.toml` with its `Cargo.lock` entry, and the bridge
    (`bridge/pyproject.toml`, `bridge/sora_desktop/__init__.py`). Give the CHANGELOG section a released
@@ -239,8 +239,8 @@ Set the release secrets (repository → Settings → Secrets and variables → A
 2. Commit, then tag and push:
 
    ```sh
-   git tag v0.3.6
-   git push origin v0.3.6
+   git tag v0.3.7
+   git push origin v0.3.7
    ```
 
 3. The workflow creates a **draft** GitHub release with the bundles, updater
@@ -258,7 +258,7 @@ Set the release secrets (repository → Settings → Secrets and variables → A
    re-run it after the manifest is repaired:
 
    ```sh
-   node dev/check-release.mjs --tag v0.3.6
+   node dev/check-release.mjs --tag v0.3.7
    ```
 5. Download and smoke-test the draft assets, then publish the release.
 6. The updater endpoint

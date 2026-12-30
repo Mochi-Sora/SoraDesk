@@ -96,7 +96,7 @@ class ConversationHistory:
         for index, entry in enumerate(window, start=start):
             message = entry.message
             item: dict[str, Any] = {
-                "message_id": _message_id(record.key, index),
+                "message_id": message.message_id or _message_id(record.key, index),
                 "role": message.role,
                 "text": message.content,
                 "ts": _timestamp(record, entry, index, len(visible)),

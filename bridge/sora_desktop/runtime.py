@@ -37,8 +37,16 @@ from sora_agent.delegation import (
     SpecialistAgentRunner,
 )
 from sora_agent.files import Attachment
+from sora_agent.model_catalog import (
+    canonical_kind,
+    models_for,
+)
+from sora_agent.model_catalog import (
+    provider_info as catalog_provider_info,
+)
 from sora_agent.persona import apply_persona
 from sora_agent.protocol import PREVIEW_MAX_CHARS, truncate_text
+from sora_agent.provider_resolver import ProviderResolver
 from sora_agent.runner import RunEvent
 from sora_agent.runtime_setup import (
     approval_mode,
@@ -46,17 +54,19 @@ from sora_agent.runtime_setup import (
     build_file_understander,
     build_identity,
     build_memory,
-    build_provider,
     build_registry,
+    build_scheduled_runner,
     build_sessions,
     context_window,
     desktop_settings,
     feature_enabled,
     load_runtime,
     quality_enabled,
+    scheduled_enabled,
     state_root_path,
     streaming_enabled,
 )
+from sora_agent.scheduled import ScheduledScheduler
 
 from .config import DesktopConfig
 from .media import UploadStore
@@ -339,7 +349,10 @@ class DesktopRuntime:
             max_fetch_bytes=config.max_fetch_mb * 1024 * 1024,
         )
 
-        self.provider = build_provider(self.settings, self.secrets)
+        self.resolver = ProviderResolver(
+            self.settings, self.secrets, fallback=desktop_settings
+        )
+        self.provider = self.resolver.provider()
         self.delegations = DelegationStore()
         self.registry = build_registry(
             self.settings, secrets=self.secrets, delegation_store=self.delegations
@@ -426,9 +439,23 @@ class DesktopRuntime:
                 self.settings, "state", "SORA_STATE"
             ),
             state_root=state_root_path(self.settings),
+            provider_resolver=self.resolver,
         )
         self._cancelled: set[str] = set()
         self._lock = threading.Lock()
+        self.scheduled: ScheduledScheduler | None = None
+        if scheduled_enabled(self.settings):
+            try:
+                scheduled_runner = build_scheduled_runner(
+                    self.settings,
+                    provider_resolver=self.resolver,
+                    memory=self.memory,
+                    sessions=self.sessions,
+                )
+                self.scheduled = ScheduledScheduler(scheduled_runner)
+                self.scheduled.start()
+            except Exception:
+                log.exception("scheduled check-in initialization failed")
 
     # -- identity --------------------------------------------------------------
 
@@ -457,6 +484,8 @@ class DesktopRuntime:
         text: str,
         attachments: list[Attachment],
         emit: Emit,
+        message_id: str | None = None,
+        record_user: bool = True,
     ) -> TurnOutcome:
         session_id = UNIFIED_SESSION_ID
         with self._lock:
@@ -469,6 +498,7 @@ class DesktopRuntime:
             stream=stream,
         )
         _TURN.context = context
+        metadata = {"message_id": message_id} if message_id else {}
         try:
             inbound = InboundMessage(
                 channel="desktop",
@@ -476,8 +506,9 @@ class DesktopRuntime:
                 chat_id=session_id,
                 content=text,
                 attachments=attachments,
+                metadata=metadata,
             )
-            result = self.handler.handle(inbound)
+            result = self.handler.handle(inbound, record_user=record_user)
             final_text = result.text if isinstance(result, TurnReply) else str(result)
             stream.finish(final_text)
             with self._lock:
@@ -503,6 +534,11 @@ class DesktopRuntime:
         return bool(stopped)
 
     def close(self) -> None:
+        if self.scheduled is not None:
+            try:
+                self.scheduled.close()
+            except Exception:
+                log.exception("closing scheduled check-in failed")
         try:
             self.handler.cancel_all()
         except Exception:
@@ -515,6 +551,53 @@ class DesktopRuntime:
                 self.memory.close()
             except Exception:
                 log.exception("closing memory failed")
+
+    # -- live options and editing ----------------------------------------------
+
+    def edit_message(self, message_id: str, text: str) -> Any:
+        """Replace a stored user message and drop the suffix after it."""
+        return self.handler.edit_user_message(message_id, text)
+
+    def chat_options(self) -> dict[str, Any]:
+        """Return the active provider/model/reasoning options and catalog."""
+        state = self.resolver.state()
+        catalog_kind = canonical_kind(state.kind)
+        info = catalog_provider_info(catalog_kind)
+        models = [
+            {
+                "id": item.id,
+                "label": item.label or item.id,
+                "context_window": item.context_window,
+                "vision": item.vision,
+                "reasoning_efforts": list(item.reasoning_efforts),
+                "default_reasoning_effort": item.default_reasoning_effort,
+            }
+            for item in models_for(catalog_kind)
+        ]
+        return {
+            "provider": state.kind,
+            "provider_label": info.label if info is not None else state.kind,
+            "model": state.model,
+            "reasoning_effort": state.reasoning_effort,
+            "effective_reasoning_effort": (
+                state.reasoning_effort or state.default_effort or None
+            ),
+            "default_reasoning_effort": state.default_effort or None,
+            "supported_efforts": list(state.supported_efforts),
+            "models": models,
+        }
+
+    def set_chat_options(self, changes: dict[str, Any]) -> dict[str, Any]:
+        """Persist model/reasoning changes and rebuild the provider in place."""
+        kwargs: dict[str, Any] = {}
+        if "model" in changes:
+            kwargs["model"] = changes["model"]
+        if "reasoning_effort" in changes:
+            kwargs["reasoning_effort"] = changes["reasoning_effort"]
+        if not kwargs:
+            raise ValueError("model or reasoning_effort is required")
+        self.resolver.set_options(**kwargs)
+        return self.chat_options()
 
     # -- chat handler callbacks ------------------------------------------------
 

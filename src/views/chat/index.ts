@@ -1,109 +1,44 @@
 // The chat view: streaming text, reasoning blocks, tool/file-edit chips, approvals,
-// interrupt. It renders from the store; the ChatController owns the transcript.
+// interrupt, model/effort selection, and message editing. It renders from the store;
+// the ChatController owns the transcript.
+//
+// Modules: `./messages` renders bubbles and edit affordances, `./model-sheet` is the
+// model/reasoning picker. This file owns the composer, the render loop, and interactions.
 
-import { button, el, type ViewContext, type ViewModule } from "../app";
-import { protocolErrorCode } from "../chat";
-import { formatClock } from "../format";
-import { renderMarkdown } from "../markdown";
+import { button, el, type ViewContext, type ViewModule } from "../../app";
+import { protocolErrorCode } from "../../chat";
 import {
   createPending,
   filesFrom,
   formatBytes,
   formatDuration,
-  previewFor,
   recordingSupported,
   startVoiceNote,
   uploadLimit,
   type PendingAttachment,
   type VoiceNoteRecorder,
-} from "../media";
-import type { AttachmentMeta } from "../protocol";
-import type { ChatMessage, QueuedSummary } from "../store";
-
-interface RenderedMessage {
-  el: HTMLElement;
-  roleEl: HTMLElement;
-  timeEl: HTMLElement;
-  reasoningEl: HTMLElement;
-  attachmentsEl: HTMLElement;
-  bodyEl: HTMLElement;
-  toolsEl: HTMLElement;
-  progressEl: HTMLElement;
-  role: string;
-  text: string;
-  ts: number;
-  streaming: boolean;
-  reasoningEls: HTMLElement[];
-  toolKeys: Map<string, string>;
-  fileKeys: Map<string, string>;
-  attachmentSignature: string;
-  progress: string | null;
-}
-
-function roleLabel(role: string): string {
-  if (role === "user") return "You";
-  if (role === "system") return "System";
-  return "Sora";
-}
-
-function toolKey(name: string, phase: string, ok: boolean | undefined, summary?: string): string {
-  return `${name}|${phase}|${ok ?? ""}|${summary ?? ""}`;
-}
-
-function fileKey(chip: { phase: string; ok?: boolean }): string {
-  return `${chip.phase}|${chip.ok ?? ""}`;
-}
-
-/** One attachment chip inside a message box: thumbnail/player plus name and size. */
-function attachmentNode(attachment: AttachmentMeta): HTMLElement {
-  const node = el("div", `attach ${attachment.kind}`);
-  const preview = previewFor(attachment.attachment_id);
-  if (attachment.kind === "image" && preview) {
-    const image = el("img", "attach-thumb");
-    image.src = preview;
-    image.alt = attachment.name;
-    image.loading = "lazy";
-    image.onclick = () => window.open(preview, "_blank");
-    node.append(image);
-  } else if (attachment.kind === "video" && preview) {
-    const video = el("video", "attach-video");
-    video.src = preview;
-    video.controls = true;
-    video.preload = "metadata";
-    node.append(video);
-  } else if (attachment.kind === "audio" && preview) {
-    const audio = el("audio", "attach-audio");
-    audio.src = preview;
-    audio.controls = true;
-    audio.preload = "metadata";
-    node.append(audio);
-  } else {
-    // Reloaded from history (or a kind without a preview): metadata only.
-    node.classList.add("no-preview");
-    node.append(el("span", "attach-kind", attachment.kind));
-  }
-  const meta = el("div", "attach-meta");
-  meta.append(el("span", "attach-name", attachment.name));
-  const detail = [formatBytes(attachment.size)];
-  if (attachment.duration_ms) detail.unshift(formatDuration(attachment.duration_ms));
-  meta.append(el("span", "attach-size", detail.join(" · ")));
-  node.append(meta);
-  return node;
-}
+} from "../../media";
+import type { ChatMessage, QueuedSummary } from "../../store";
+import { openSheet, sheetActionRow, type SheetHandle } from "../../ui/overlay";
+import { MessageList } from "./messages";
+import { openModelSheet } from "./model-sheet";
 
 export const chatView: ViewModule = {
   mount(root: HTMLElement, ctx: ViewContext): () => void {
     const view = el("div", "view chat-view");
 
-    const head = el("header", "view-head");
+    const head = el("header", "view-head chat-head");
     const titleWrap = el("div", "view-title");
     const heading = el("h2", undefined, "Chat");
     const subtitle = el("span", "subtle", "unified conversation");
     titleWrap.append(heading, subtitle);
     const headActions = el("div", "view-actions");
+    const modelPill = button("", "model-pill");
+    modelPill.classList.add("hidden");
+    modelPill.title = "Choose model and reasoning effort";
     const interruptBtn = button("Stop", "btn danger");
     interruptBtn.disabled = true;
-    headActions.append(interruptBtn);
+    headActions.append(modelPill, interruptBtn);
     head.append(titleWrap, headActions);
 
     const pairingBanner = el("div", "banner pairing hidden");
@@ -125,15 +60,25 @@ export const chatView: ViewModule = {
       el("span", undefined, "Sora is thinking…"),
     );
     const approvalsEl = el("div", "approvals");
+    const scrollFab = button("↓", "scroll-fab hidden");
+    scrollFab.type = "button";
+    scrollFab.title = "Scroll to the latest message";
 
     const composer = el("form", "composer");
+    const editBar = el("div", "edit-bar hidden");
+    const editBarText = el("span", "edit-bar-text");
+    const editCancelBtn = button("Cancel", "btn ghost small");
+    editBar.append(editBarText, editCancelBtn);
     const pendingStrip = el("div", "composer-attachments");
     const composerRow = el("div", "composer-row");
-    const attachBtn = button("Attach", "btn ghost");
+    const plusBtn = button("+", "btn ghost plus-btn");
+    plusBtn.type = "button";
+    plusBtn.title = "Add an attachment";
+    const attachBtn = button("Attach", "btn ghost attach-btn");
     const fileInput = el("input", "hidden-file");
     fileInput.type = "file";
     fileInput.multiple = true;
-    const recordBtn = button("Record", "btn ghost");
+    const recordBtn = button("Record", "btn ghost record-btn");
     const input = el("textarea", "composer-input");
     input.rows = 2;
     input.setAttribute("enterkeyhint", "send");
@@ -142,179 +87,143 @@ export const chatView: ViewModule = {
     queueBtn.title = "Send when the running turn ends (Enter)";
     const sendBtn = button("Send", "btn primary");
     sendBtn.type = "submit";
-    composerRow.append(attachBtn, fileInput, recordBtn, input, queueBtn, sendBtn);
-    composer.append(pendingStrip, composerRow);
+    composerRow.append(plusBtn, attachBtn, fileInput, recordBtn, input, queueBtn, sendBtn);
+    composer.append(editBar, pendingStrip, composerRow);
 
-    view.append(head, pairingBanner, emptyState, messagesEl, waitingEl, approvalsEl, composer);
+    view.append(
+      head,
+      pairingBanner,
+      emptyState,
+      messagesEl,
+      waitingEl,
+      approvalsEl,
+      scrollFab,
+      composer,
+    );
     root.append(view);
 
-    const rendered = new Map<string, RenderedMessage>();
+    // --- shared state ---------------------------------------------------------
 
-    // --- message nodes ------------------------------------------------------
+    let pending: PendingAttachment[] = [];
+    let sending = false;
+    let recorder: VoiceNoteRecorder | null = null;
+    let recordStartedAt = 0;
+    let recordTick: ReturnType<typeof setInterval> | null = null;
+    let editing: { messageId: string } | null = null;
+    let sendMode: "send" | "stop" = "send";
+    const failures = new Map<string, string>();
 
-    const createMessageNode = (message: ChatMessage): RenderedMessage => {
-      const article = el("article", `msg msg-${message.role} streaming`);
+    const editAvailable = (): boolean => ctx.store.get().features.includes("chat_edit");
+    const canEditMessage = (message: ChatMessage): boolean =>
+      editAvailable() &&
+      message.role === "user" &&
+      !ctx.store.get().chatBusy &&
+      !sending &&
+      recorder === null;
 
-      const msgHead = el("div", "msg-head");
-      const roleEl = el("span", "msg-role", roleLabel(message.role));
-      const timeEl = el("span", "msg-time", formatClock(message.ts));
-      msgHead.append(roleEl, timeEl);
+    // --- message list ---------------------------------------------------------
 
-      const reasoningEl = el("div", "msg-reasoning");
-      const attachmentsEl = el("div", "msg-attachments");
-      const bodyEl = el("div", "msg-body");
-      const toolsEl = el("div", "msg-tools");
-      const progressEl = el("div", "msg-progress hidden");
-      article.append(msgHead, reasoningEl, attachmentsEl, bodyEl, toolsEl, progressEl);
+    const messageList = new MessageList(messagesEl, {
+      editAvailable,
+      canEdit: canEditMessage,
+      onEdit: (message) => beginEdit(message),
+      onLongPress: (message) => openMessageActions(message),
+    });
 
-      const entry: RenderedMessage = {
-        el: article,
-        roleEl,
-        timeEl,
-        reasoningEl,
-        attachmentsEl,
-        bodyEl,
-        toolsEl,
-        progressEl,
-        role: message.role,
-        text: "",
-        ts: message.ts,
-        streaming: !message.streaming,
-        reasoningEls: [],
-        toolKeys: new Map(),
-        fileKeys: new Map(),
-        attachmentSignature: "",
-        progress: null,
-      };
-      messagesEl.append(article);
-      return entry;
+    // --- edit mode ------------------------------------------------------------
+
+    const beginEdit = (message: ChatMessage): void => {
+      if (!canEditMessage(message)) return;
+      editing = { messageId: message.messageId };
+      input.value = message.text;
+      pending = [];
+      failures.clear();
+      renderPending();
+      syncEditBar();
+      syncHeader();
+      input.focus();
+      input.setSelectionRange(input.value.length, input.value.length);
     };
 
-    const rebuildReasoning = (entry: RenderedMessage, message: ChatMessage): void => {
-      entry.reasoningEl.replaceChildren();
-      entry.reasoningEls = [];
-      for (const block of message.reasoning) {
-        const details = el("details", `reasoning${block.done ? " done" : ""}`);
-        const summary = el("summary", undefined, block.done ? "Reasoning" : "Reasoning…");
-        const pre = el("pre", undefined, block.text);
-        details.append(summary, pre);
-        entry.reasoningEl.append(details);
-        entry.reasoningEls.push(details);
-      }
+    const cancelEdit = (): void => {
+      editing = null;
+      input.value = "";
+      syncEditBar();
+      syncHeader();
     };
 
-    const updateMessageNode = (entry: RenderedMessage, message: ChatMessage): void => {
-      if (entry.role !== message.role) {
-        entry.role = message.role;
-        entry.el.className = `msg msg-${message.role}`;
-        entry.roleEl.textContent = roleLabel(message.role);
-      }
-      if (entry.ts !== message.ts) {
-        entry.ts = message.ts;
-        entry.timeEl.textContent = formatClock(message.ts);
-      }
-      if (entry.text !== message.text) {
-        entry.text = message.text;
-        entry.bodyEl.innerHTML = message.text
-          ? renderMarkdown(message.text)
-          : "";
-      }
-      if (entry.streaming !== message.streaming) {
-        entry.streaming = message.streaming;
-        entry.el.classList.toggle("streaming", message.streaming);
-      }
+    const confirmRemoveSuffix = (): Promise<boolean> =>
+      new Promise((resolve) => {
+        let settled = false;
+        const wrapper = el("div", "confirm-sheet");
+        wrapper.append(
+          el(
+            "p",
+            "confirm-text",
+            "Editing this message removes every message after it. Continue?",
+          ),
+        );
+        const row = el("div", "sheet-actions");
+        const cancel = button("Cancel", "btn ghost");
+        const confirm = button("Edit & resend", "btn primary");
+        row.append(cancel, confirm);
+        wrapper.append(row);
+        const sheet = openSheet(wrapper, {
+          title: "Edit message",
+          onClose: () => {
+            if (settled) return;
+            settled = true;
+            resolve(false);
+          },
+        });
+        cancel.onclick = () => sheet.close();
+        confirm.onclick = () => {
+          settled = true;
+          resolve(true);
+          sheet.close();
+        };
+      });
 
-      // Reasoning blocks: rebuild on structural change, patch otherwise.
-      if (entry.reasoningEls.length !== message.reasoning.length) {
-        rebuildReasoning(entry, message);
-      } else {
-        for (let index = 0; index < message.reasoning.length; index += 1) {
-          const block = message.reasoning[index];
-          const details = entry.reasoningEls[index];
-          const pre = details.querySelector("pre");
-          if (pre && pre.textContent !== block.text) pre.textContent = block.text;
-          const wantsDone = block.done;
-          if (details.classList.contains("done") !== wantsDone) {
-            details.classList.toggle("done", wantsDone);
-            const summary = details.querySelector("summary");
-            if (summary) summary.textContent = wantsDone ? "Reasoning" : "Reasoning…";
-          }
-        }
+    const openMessageActions = (message: ChatMessage): void => {
+      let sheet: SheetHandle | null = null;
+      const wrapper = el("div", "action-sheet");
+      if (canEditMessage(message)) {
+        wrapper.append(
+          sheetActionRow(
+            "Edit message",
+            () => {
+              sheet?.close();
+              beginEdit(message);
+            },
+            { description: "Resend with new text; later messages are removed" },
+          ),
+        );
       }
-
-      // Tool chips.
-      for (const chip of message.tools) {
-        const key = toolKey(chip.name, chip.phase, chip.ok, chip.summary);
-        const existing = entry.toolKeys.get(chip.id);
-        if (existing === key) continue;
-        entry.toolKeys.set(chip.id, key);
-        let chipEl = entry.toolsEl.querySelector<HTMLElement>(`[data-tool="${CSS.escape(chip.id)}"]`);
-        if (!chipEl) {
-          chipEl = el("span", "chip tool");
-          chipEl.dataset.tool = chip.id;
-          entry.toolsEl.append(chipEl);
-        }
-        chipEl.className = `chip tool ${chip.phase}${chip.ok === false ? " err" : ""}`;
-        chipEl.textContent = chip.summary ? `${chip.name} · ${chip.summary}` : chip.name;
-      }
-
-      // File edit chips.
-      for (const chip of message.fileEdits) {
-        const key = fileKey(chip);
-        const existing = entry.fileKeys.get(chip.path);
-        if (existing === key) continue;
-        entry.fileKeys.set(chip.path, key);
-        let chipEl = entry.toolsEl.querySelector<HTMLElement>(`[data-file="${CSS.escape(chip.path)}"]`);
-        if (!chipEl) {
-          chipEl = el("span", "chip file");
-          chipEl.dataset.file = chip.path;
-          entry.toolsEl.append(chipEl);
-        }
-        chipEl.className = `chip file ${chip.phase}${chip.ok === false ? " err" : ""}`;
-        chipEl.textContent = chip.path;
-      }
-
-      const progress = message.progress;
-      if (entry.progress !== progress) {
-        entry.progress = progress;
-        entry.progressEl.classList.toggle("hidden", !progress);
-        entry.progressEl.textContent = progress ?? "";
-      }
-
-      // Attachments (user turns that carried media). The preview marker makes a
-      // strip rebuild once fetched bytes arrive after a reload.
-      const attachmentSignature = message.attachments
-        .map(
-          (attachment) =>
-            `${attachment.attachment_id}|${attachment.size}|${previewFor(attachment.attachment_id) ? "preview" : "chip"}`,
-        )
-        .join("\u0000");
-      if (entry.attachmentSignature !== attachmentSignature) {
-        entry.attachmentSignature = attachmentSignature;
-        entry.attachmentsEl.replaceChildren();
-        for (const attachment of message.attachments) {
-          entry.attachmentsEl.append(attachmentNode(attachment));
-        }
-      }
+      wrapper.append(
+        sheetActionRow("Copy text", () => {
+          sheet?.close();
+          void navigator.clipboard
+            ?.writeText(message.text)
+            .then(() => ctx.actions.toast("copied"))
+            .catch(() => ctx.actions.toast("copy failed", "error"));
+        }),
+      );
+      sheet = openSheet(wrapper, { title: "Message" });
     };
 
-    const syncMessages = (messages: ChatMessage[]): void => {
-      const seen = new Set<string>();
-      for (const message of messages) {
-        seen.add(message.messageId);
-        let entry = rendered.get(message.messageId);
-        if (!entry) {
-          entry = createMessageNode(message);
-          rendered.set(message.messageId, entry);
-        }
-        updateMessageNode(entry, message);
+    const syncEditBar = (): void => {
+      if (
+        editing &&
+        !ctx.store
+          .get()
+          .messages.some((message) => message.messageId === editing?.messageId)
+      ) {
+        editing = null;
+        input.value = "";
       }
-      for (const [id, entry] of rendered) {
-        if (!seen.has(id)) {
-          entry.el.remove();
-          rendered.delete(id);
-        }
-      }
+      editBar.classList.toggle("hidden", editing === null);
+      editBarText.textContent =
+        "Editing your message — later messages are re-answered. Save to resend.";
     };
 
     // --- approvals ----------------------------------------------------------
@@ -348,8 +257,6 @@ export const chatView: ViewModule = {
 
     // --- banner / header / composer -----------------------------------------
 
-    let sendMode: "send" | "stop" = "send";
-
     /** While a turn runs the primary button becomes Stop, so it is never hidden. */
     const setSendMode = (mode: "send" | "stop"): void => {
       if (mode === sendMode) return;
@@ -372,26 +279,45 @@ export const chatView: ViewModule = {
       const connected = state.status.state === "connected";
       const canChat = connected && state.paired;
       const busy = state.chatBusy;
+      const isEditing = editing !== null;
       const canCompose = canChat && !busy && !sending && recorder === null;
       setSendMode(busy ? "stop" : "send");
+      if (!busy) sendBtn.textContent = isEditing ? "Save & resend" : "Send";
       interruptBtn.disabled = !connected || !busy;
       // The draft box stays editable while a turn runs, like before.
       input.disabled = !canChat;
       sendBtn.disabled = busy ? !connected : !canCompose;
-      attachBtn.disabled = !canCompose;
-      recordBtn.disabled = !canCompose;
-      attachBtn.classList.toggle("hidden", busy);
-      recordBtn.classList.toggle("hidden", busy || !recordingSupported());
-      queueBtn.classList.toggle("hidden", !busy);
+      attachBtn.disabled = !canCompose || isEditing;
+      recordBtn.disabled = !canCompose || isEditing;
+      plusBtn.disabled = !canCompose || isEditing;
+      attachBtn.classList.toggle("hidden", busy || isEditing);
+      recordBtn.classList.toggle("hidden", busy || isEditing || !recordingSupported());
+      plusBtn.classList.toggle("hidden", busy || !canCompose || isEditing);
+      queueBtn.classList.toggle("hidden", !busy || isEditing);
       queueBtn.disabled = !canChat;
       input.placeholder = !connected
         ? "Not connected — pick a profile and connect."
         : !state.paired
           ? "Pair this device to start chatting."
-          : busy
-            ? "Sora is answering · Enter queues · Esc stops"
-            : "Message Sora… (Enter to send, Shift+Enter for a newline)";
+          : isEditing
+            ? "Edit your message…"
+            : busy
+              ? "Sora is answering · Enter queues · Esc stops"
+              : "Message Sora… (Enter to send, Shift+Enter for a newline)";
+
+      const options = state.chatOptions;
+      const showPill = state.features.includes("chat_options") && options !== null;
+      modelPill.classList.toggle("hidden", !showPill);
+      if (showPill && options) {
+        const effort = options.effective_reasoning_effort ?? "default";
+        modelPill.textContent = `${options.model} · ${effort}`;
+        modelPill.dataset.effort = effort;
+      }
     };
+
+    modelPill.addEventListener("click", () => {
+      openModelSheet(ctx, modelPill);
+    });
 
     const stopTurn = async (): Promise<void> => {
       try {
@@ -456,13 +382,6 @@ export const chatView: ViewModule = {
     };
 
     // --- composer: attachments, voice notes, drag & drop ----------------------
-
-    let pending: PendingAttachment[] = [];
-    let sending = false;
-    let recorder: VoiceNoteRecorder | null = null;
-    let recordStartedAt = 0;
-    let recordTick: ReturnType<typeof setInterval> | null = null;
-    const failures = new Map<string, string>();
 
     const queuedNode = (item: QueuedSummary): HTMLElement => {
       const chip = el("div", "attach-pending queued");
@@ -545,6 +464,10 @@ export const chatView: ViewModule = {
     const addFiles = (list: FileList | null | undefined): void => {
       const files = filesFrom(list);
       if (files.length === 0) return;
+      if (editing) {
+        ctx.actions.toast("editing a message is text-only — finish or cancel the edit first");
+        return;
+      }
       const limit = uploadLimit();
       let oversized = 0;
       for (const file of files) {
@@ -620,6 +543,33 @@ export const chatView: ViewModule = {
       syncHeader();
     };
 
+    plusBtn.onclick = () => {
+      if (editing || ctx.store.get().chatBusy || sending || recorder !== null) return;
+      let sheet: SheetHandle | null = null;
+      const wrapper = el("div", "action-sheet");
+      wrapper.append(
+        sheetActionRow(
+          "Photo or file",
+          () => {
+            sheet?.close();
+            fileInput.click();
+          },
+          { description: "Images, documents, audio, and video" },
+        ),
+      );
+      wrapper.append(
+        sheetActionRow(
+          "Voice note",
+          () => {
+            sheet?.close();
+            void startRecording();
+          },
+          { description: "Record a message with the microphone" },
+        ),
+      );
+      sheet = openSheet(wrapper, { title: "Add to message" });
+    };
+
     // --- render loop ---------------------------------------------------------
 
     let queuedSignature = "";
@@ -634,20 +584,36 @@ export const chatView: ViewModule = {
     };
 
     let nearBottom = true;
+    const syncScrollFab = (): void => {
+      const distance = messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight;
+      scrollFab.classList.toggle(
+        "hidden",
+        distance < 80 || ctx.store.get().messages.length === 0,
+      );
+    };
+    messagesEl.addEventListener("scroll", syncScrollFab, { passive: true });
+    scrollFab.onclick = () => {
+      nearBottom = true;
+      messagesEl.scrollTop = messagesEl.scrollHeight;
+      syncScrollFab();
+    };
+
     const render = (): void => {
       const state = ctx.store.get();
       waitingEl.classList.toggle("hidden", !state.chatWaiting);
       const distance = messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight;
       nearBottom = distance < 80;
-      syncMessages(state.messages);
+      messageList.sync(state.messages);
       syncApprovals();
       syncHeader();
       syncQueueStrip();
       syncPairingBanner();
       syncEmptyState();
+      syncEditBar();
       if (nearBottom) {
         messagesEl.scrollTop = messagesEl.scrollHeight;
       }
+      syncScrollFab();
     };
 
     const unsubscribe = ctx.store.subscribe(render);
@@ -660,14 +626,55 @@ export const chatView: ViewModule = {
         ctx.actions.toast("finish or discard the voice note first");
         return;
       }
-      const text = input.value;
-      if (!text.trim() && pending.length === 0) return;
       if (sending) {
         // An upload or the previous send is still in flight; Enter used to be a
         // silent no-op here, which read as "my message vanished".
         ctx.actions.toast("still sending the previous message…");
         return;
       }
+      if (editing) {
+        const text = input.value;
+        if (!text.trim()) {
+          ctx.actions.toast("a message cannot be empty");
+          input.focus();
+          return;
+        }
+        if (pending.length > 0) {
+          ctx.actions.toast("editing a message is text-only — remove the attachments first");
+          return;
+        }
+        if (ctx.store.get().chatBusy) {
+          ctx.actions.toast("Sora is answering — try editing again when the turn ends", "error");
+          return;
+        }
+        const messages = ctx.store.get().messages;
+        const index = messages.findIndex((message) => message.messageId === editing?.messageId);
+        if (index < 0) {
+          cancelEdit();
+          return;
+        }
+        if (index < messages.length - 1) {
+          const confirmed = await confirmRemoveSuffix();
+          if (!confirmed) return;
+        }
+        const targetId = editing.messageId;
+        sending = true;
+        syncHeader();
+        try {
+          const ok = await ctx.actions.editMessage(targetId, text);
+          if (ok) {
+            editing = null;
+            input.value = "";
+            syncEditBar();
+          }
+        } finally {
+          sending = false;
+          syncHeader();
+        }
+        return;
+      }
+      const text = input.value;
+      if (!text.trim() && pending.length === 0) return;
       if (ctx.store.get().chatBusy) {
         // One turn at a time: deliver this when the running one ends.
         if (pending.length > 0) {
@@ -728,6 +735,7 @@ export const chatView: ViewModule = {
         input.focus();
       }
     };
+    editCancelBtn.onclick = () => cancelEdit();
     attachBtn.onclick = () => fileInput.click();
     fileInput.onchange = () => {
       addFiles(fileInput.files);

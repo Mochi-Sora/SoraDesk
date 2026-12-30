@@ -31,6 +31,8 @@ const EVENT_TYPES: Record<string, string> = {
   "chat.progress": "progress",
   "chat.approval": "approval",
   "chat.turn.end": "turn.end",
+  "chat.options.updated": "options.updated",
+  "chat.message.edited": "message.edited",
   "core.pairing.approved": "pairing.approved",
   "core.pairing.denied": "pairing.denied",
   "core.error": "error",
@@ -62,6 +64,8 @@ const V2_CAPABILITIES = [
   "chat.streaming",
   "chat.approvals",
   "chat.history",
+  "chat.options",
+  "chat.edit",
   "memory.stats",
   "calendar.list",
   "specialists.list",
@@ -156,6 +160,8 @@ function translateHello(result: Record<string, unknown>): HelloResult {
   }
   if (capabilities.includes("core.update")) features.push("framework_update");
   if (capabilities.includes("chat.history")) features.push("chat_history");
+  if (capabilities.includes("chat.options")) features.push("chat_options");
+  if (capabilities.includes("chat.edit")) features.push("chat_edit");
 
   const limits: GatewayLimits = {};
   if (typeof rawLimits.max_upload_bytes === "number") {
@@ -191,6 +197,7 @@ function translateHello(result: Record<string, unknown>): HelloResult {
     reason: typeof auth.reason === "string" ? auth.reason : null,
     limits,
     features,
+    capabilities,
   };
 }
 

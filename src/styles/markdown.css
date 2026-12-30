@@ -1,0 +1,493 @@
+/* --- rendered Markdown inside messages (Obsidian-like) ---------------------- */
+
+.msg-body > :first-child {
+  margin-top: 0;
+}
+
+.msg-body > :last-child {
+  margin-bottom: 0;
+}
+
+.msg-body p {
+  margin: 0 0 0.7em;
+}
+
+.msg-body h1,
+.msg-body h2,
+.msg-body h3,
+.msg-body h4,
+.msg-body h5,
+.msg-body h6 {
+  margin: 0.9em 0 0.45em;
+  line-height: 1.3;
+  font-weight: 650;
+}
+
+.msg-body h1 {
+  font-size: 1.35em;
+}
+
+.msg-body h2 {
+  font-size: 1.22em;
+  padding-bottom: 0.2em;
+  border-bottom: 1px solid var(--border);
+}
+
+.msg-body h3 {
+  font-size: 1.1em;
+}
+
+.msg-body h4 {
+  font-size: 1em;
+}
+
+.msg-body h5 {
+  font-size: 0.95em;
+}
+
+.msg-body h6 {
+  font-size: 0.9em;
+  color: var(--text-dim);
+}
+
+.msg-body strong {
+  font-weight: 650;
+  color: #f0f6fc;
+}
+
+.msg-body em {
+  font-style: italic;
+}
+
+.msg-body del,
+.msg-body s {
+  color: var(--text-dim);
+}
+
+.msg-body a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  text-decoration-color: rgba(122, 162, 247, 0.45);
+}
+
+.msg-body a:hover {
+  text-decoration-color: var(--accent);
+}
+
+.msg-body ul,
+.msg-body ol {
+  margin: 0.45em 0 0.7em;
+  padding-left: 1.4em;
+}
+
+.msg-body li {
+  margin: 0.22em 0;
+}
+
+.msg-body li > p {
+  margin: 0.3em 0;
+}
+
+.msg-body li > input[type="checkbox"] {
+  margin: 0 0.45em 0 0;
+  accent-color: var(--accent);
+  vertical-align: -1px;
+}
+
+.msg-body li:has(> input[type="checkbox"]) {
+  list-style: none;
+  margin-left: -1.15em;
+}
+
+.msg-body blockquote {
+  margin: 0.6em 0;
+  padding: 0.15em 0 0.15em 0.85em;
+  border-left: 3px solid var(--accent);
+  color: var(--text-dim);
+}
+
+.msg-body blockquote p {
+  margin: 0.3em 0;
+}
+
+.msg-body code {
+  font-family: var(--mono);
+  font-size: 0.88em;
+  background: rgba(110, 118, 129, 0.22);
+  border-radius: 5px;
+  padding: 0.12em 0.35em;
+}
+
+.msg-body pre {
+  margin: 0.6em 0;
+  padding: 0.7em 0.85em;
+  background: #0b0f14;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow-x: auto;
+}
+
+.msg-body pre code {
+  background: none;
+  padding: 0;
+  font-size: 0.85em;
+  line-height: 1.5;
+  white-space: pre;
+}
+
+.msg-body hr {
+  border: 0;
+  border-top: 1px solid var(--border);
+  margin: 0.9em 0;
+}
+
+.msg-body table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+  margin: 0.6em 0;
+  font-size: 0.92em;
+}
+
+.msg-body th,
+.msg-body td {
+  border: 1px solid var(--border);
+  padding: 0.38em 0.6em;
+  text-align: left;
+  vertical-align: top;
+}
+
+.msg-body th {
+  background: var(--bg-elev-2);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.msg-body tr:nth-child(even) td {
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.msg-body img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0.5em 0;
+  border-radius: 8px;
+}
+
+.msg.streaming .msg-body::after {
+  content: "▍";
+  color: var(--accent);
+  animation: blink 1s steps(1) infinite;
+}
+
+.msg-reasoning {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.msg-reasoning:empty {
+  display: none;
+}
+
+.reasoning {
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+  padding: 6px 10px;
+  background: rgba(187, 154, 247, 0.05);
+}
+
+.reasoning summary {
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--text-dim);
+  user-select: none;
+}
+
+.reasoning pre {
+  margin: 8px 0 2px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--text-dim);
+  max-height: 240px;
+  overflow: auto;
+}
+
+.msg-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 2px;
+}
+
+.msg-tools:empty {
+  display: none;
+}
+
+.chip {
+  font-family: var(--mono);
+  font-size: 11px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  color: var(--text-dim);
+  max-width: 340px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chip.tool.start,
+.chip.file.start {
+  border-color: rgba(224, 175, 104, 0.45);
+  color: var(--warn);
+}
+
+.chip.tool.end,
+.chip.file.end {
+  border-color: rgba(158, 206, 106, 0.4);
+  color: var(--ok);
+}
+
+.chip.err {
+  border-color: rgba(247, 118, 142, 0.5);
+  color: var(--danger);
+}
+
+.msg-progress {
+  font-size: 12px;
+  font-style: italic;
+  color: var(--text-dim);
+  padding: 0 4px;
+}
+
+.approvals {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.approvals:empty {
+  display: none;
+}
+
+.approval {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  background: rgba(224, 175, 104, 0.07);
+  border: 1px solid rgba(224, 175, 104, 0.4);
+  border-radius: 12px;
+  padding: 10px 12px;
+}
+
+.approval-text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  min-width: 0;
+}
+
+.approval-args {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text-dim);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 130px;
+  overflow: auto;
+}
+
+.approval-actions {
+  display: flex;
+  gap: 8px;
+  flex: none;
+}
+
+.composer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+
+.composer-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.composer-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.composer-attachments.busy {
+  opacity: 0.65;
+}
+
+.composer-attachments.busy .attach-pending {
+  border-style: dashed;
+}
+
+.btn.small {
+  font-size: 11px;
+  padding: 3px 9px;
+}
+
+.hidden-file {
+  display: none;
+}
+
+.attach-pending {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  border-radius: 10px;
+  padding: 5px 7px;
+  max-width: 340px;
+}
+
+.attach-pending.recording {
+  border-color: rgba(247, 118, 142, 0.55);
+}
+
+.attach-pending.queued {
+  border-style: dashed;
+  border-color: rgba(122, 162, 247, 0.5);
+}
+
+.attach-pending.queued .attach-kind {
+  color: var(--accent);
+  border-color: rgba(122, 162, 247, 0.4);
+}
+
+.attach-pending.err {
+  border-color: rgba(247, 118, 142, 0.6);
+  color: var(--danger);
+}
+
+.attach-pending .attach-kind,
+.msg-attachments .attach-kind {
+  font-family: var(--mono);
+  font-size: 10px;
+  text-transform: uppercase;
+  color: var(--text-dim);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 2px 5px;
+  flex: none;
+}
+
+.attach-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.3;
+}
+
+.attach-name {
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 240px;
+}
+
+.attach-size {
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.attach-actions {
+  display: flex;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.msg-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.msg-attachments:empty {
+  display: none;
+}
+
+.msg-attachments .attach {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  border-radius: 12px;
+  padding: 6px 8px;
+  max-width: 100%;
+}
+
+.msg-attachments .attach-thumb {
+  max-width: 180px;
+  max-height: 140px;
+  border-radius: 8px;
+  cursor: zoom-in;
+  display: block;
+}
+
+.attach-thumb.small {
+  width: 28px;
+  height: 28px;
+  object-fit: cover;
+  border-radius: 6px;
+  flex: none;
+}
+
+.msg-attachments .attach-video {
+  max-width: 320px;
+  max-height: 220px;
+  border-radius: 8px;
+  display: block;
+}
+
+.msg-attachments .attach-audio {
+  height: 34px;
+  max-width: 280px;
+}
+
+.view.chat-view.dropping {
+  outline: 2px dashed var(--accent);
+  outline-offset: -6px;
+  border-radius: 12px;
+}
+
+.composer-input {
+  flex: 1;
+  resize: vertical;
+  min-height: 44px;
+  max-height: 180px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  color: var(--text);
+  font: inherit;
+  line-height: 1.4;
+}
+
+.composer-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+

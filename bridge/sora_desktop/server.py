@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from sora_agent import __version__ as SORA_VERSION
+from sora_agent.channels.sessions import new_message_id
 from sora_agent.delegation import DelegationError
 from sora_agent.files import Attachment
 from sora_agent.protocol import clamp_int
@@ -44,6 +45,7 @@ from sora_agent.protocol.v2 import (
 from sora_agent.protocol.v2 import (
     Session as V2Session,
 )
+from sora_agent.providers import ProviderConfigError
 from websockets.asyncio.server import ServerConnection, serve
 from websockets.exceptions import ConnectionClosed
 
@@ -95,7 +97,7 @@ class RequestOutcome:
 
 
 BRIDGE_PAIRING_SCOPES = frozenset(
-    {SCOPE_CHAT, SCOPE_CHAT_READ, SCOPE_MEMORY_READ, SCOPE_UPDATE}
+    {SCOPE_CHAT, SCOPE_CHAT_READ, SCOPE_MEMORY_READ, SCOPE_OBSERVE, SCOPE_UPDATE}
 )
 
 V2_EVENT_TYPES = {
@@ -108,6 +110,8 @@ V2_EVENT_TYPES = {
     "progress": "chat.progress",
     "approval": "chat.approval",
     "turn.end": "chat.turn.end",
+    "options.updated": "chat.options.updated",
+    "message.edited": "chat.message.edited",
 }
 
 V2_ERROR_CODES = {
@@ -585,6 +589,19 @@ class Bridge:
     def _register_v2_handlers(self) -> None:
         self._v2_register("chat.send", self._v2_chat_send)
         self._v2_register("chat.history", self._v2_chat_history, scopes={SCOPE_CHAT_READ})
+        self._v2_register(
+            "chat.options",
+            self._v2_chat_options,
+            scopes={SCOPE_CHAT_READ},
+            capability="chat.options",
+        )
+        self._v2_register(
+            "chat.options.set",
+            self._v2_chat_options_set,
+            scopes={SCOPE_CHAT},
+            capability="chat.options",
+        )
+        self._v2_register("chat.edit", self._v2_chat_edit, scopes={SCOPE_CHAT})
         self._v2_register("chat.interrupt", self._v2_interrupt)
         self._v2_register("chat.approve", self._v2_approve)
         self._v2_register("chat.deny", self._v2_deny)
@@ -612,13 +629,16 @@ class Bridge:
         handler: Callable[[V2Session, dict[str, Any]], Any],
         *,
         scopes: Iterable[str] | None = None,
+        capability: str | None = None,
     ) -> None:
         """Adapt a dict-typed bridge handler to the core's Mapping-based Handler."""
 
         def adapted(session: V2Session, params: Mapping[str, Any]) -> Any:
             return handler(session, dict(params))
 
-        self._v2_server.register(request_type, adapted, scopes=scopes)
+        self._v2_server.register(
+            request_type, adapted, scopes=scopes, capability=capability
+        )
 
     def _v2_conn(self, session: V2Session) -> V2Connection:
         conn = self._v2_by_session.get(session)
@@ -646,6 +666,76 @@ class Bridge:
         conn = self._v2_conn(session)
         try:
             outcome = self._chat_send(
+                conn.device_token, params, _V2EventSink(self, conn)
+            )
+        except BridgeError as exc:
+            raise self._v2_error(exc) from exc
+        if outcome.after is not None:
+            asyncio.get_running_loop().call_soon(outcome.after)
+        return outcome.result
+
+    def _v2_chat_options(
+        self, _session: V2Session, _params: dict[str, Any]
+    ) -> Any:
+        return self._run_options(self.runtime.chat_options)
+
+    def _v2_chat_options_set(
+        self, _session: V2Session, params: dict[str, Any]
+    ) -> Any:
+        return self._apply_options(params)
+
+    def _run_options(self, fn: Callable[[], dict[str, Any]]) -> Any:
+        async def run() -> dict[str, Any]:
+            return await asyncio.get_running_loop().run_in_executor(
+                self.executor, fn
+            )
+
+        return run()
+
+    def _apply_options(self, params: dict[str, Any]) -> Any:
+        async def run() -> dict[str, Any]:
+            changes: dict[str, Any] = {}
+            for key in ("model", "reasoning_effort"):
+                if key not in params:
+                    continue
+                value = params[key]
+                if value is not None and not isinstance(value, str):
+                    raise self._v2_error(
+                        BridgeError(
+                            ERROR_BAD_REQUEST,
+                            f"{key} must be a string or null",
+                        )
+                    )
+                changes[key] = value
+            if not changes:
+                raise self._v2_error(
+                    BridgeError(
+                        ERROR_BAD_REQUEST,
+                        "model or reasoning_effort is required",
+                    )
+                )
+            try:
+                options = await asyncio.get_running_loop().run_in_executor(
+                    self.executor,
+                    functools.partial(self.runtime.set_chat_options, changes),
+                )
+            except (ValueError, ProviderConfigError, ImportError) as exc:
+                raise self._v2_error(
+                    BridgeError(ERROR_BAD_REQUEST, str(exc))
+                ) from exc
+            self._publish_v2_event(
+                "chat", _v2_event_name("options.updated"), options, None
+            )
+            return options
+
+        return run()
+
+    def _v2_chat_edit(
+        self, session: V2Session, params: dict[str, Any]
+    ) -> dict[str, Any]:
+        conn = self._v2_conn(session)
+        try:
+            outcome = self._chat_edit(
                 conn.device_token, params, _V2EventSink(self, conn)
             )
         except BridgeError as exc:
@@ -873,7 +963,7 @@ class Bridge:
 
         key = self.runtime.session_key(session_id)
         turn_id = f"turn-{uuid.uuid4().hex[:12]}"
-        message_id = f"msg-{uuid.uuid4().hex[:12]}"
+        message_id = new_message_id()
         for record in consumed:
             uploads.remember(record, key, text, batch_id=message_id)
         self._active_turns[session_id] = turn_id
@@ -898,10 +988,60 @@ class Bridge:
                     turn_id=turn_id,
                     text=text,
                     attachments=attachments,
+                    message_id=message_id,
                 )
             )
 
         return RequestOutcome({"session_id": session_id, "turn_id": turn_id}, after)
+
+    def _chat_edit(
+        self, device_token: str, params: dict[str, Any], sink: _EventSink
+    ) -> RequestOutcome:
+        session_id = UNIFIED_SESSION_ID
+        message_id = _require_string(params, "message_id")
+        text = params.get("text")
+        if not isinstance(text, str):
+            raise BridgeError(ERROR_BAD_REQUEST, "text must be a string")
+        if not text.strip():
+            raise BridgeError(ERROR_BAD_REQUEST, "text must not be empty")
+        if self._active_turns.get(session_id):
+            raise BridgeError(ERROR_BUSY, "a turn is already running")
+        edited = self.runtime.edit_message(message_id, text)
+        if edited is None:
+            raise BridgeError(
+                ERROR_BAD_REQUEST, "unknown user message or the message cannot be edited"
+            )
+        turn_id = f"turn-{uuid.uuid4().hex[:12]}"
+        self._active_turns[session_id] = turn_id
+
+        def after() -> None:
+            self._publish_v2_event(
+                "chat",
+                _v2_event_name("message.edited"),
+                {
+                    "session_id": session_id,
+                    "message_id": message_id,
+                    "text": text,
+                    "ts": _now_ms(),
+                },
+                None,
+            )
+            asyncio.create_task(
+                self._run_turn(
+                    sink,
+                    session_id=session_id,
+                    turn_id=turn_id,
+                    text=text,
+                    attachments=[],
+                    message_id=message_id,
+                    record_user=False,
+                )
+            )
+
+        return RequestOutcome(
+            {"session_id": session_id, "turn_id": turn_id, "message_id": message_id},
+            after,
+        )
 
     def _interrupt(self, params: dict[str, Any]) -> RequestOutcome:
         raw_session = params.get("session_id")
@@ -1020,6 +1160,8 @@ class Bridge:
         turn_id: str,
         text: str,
         attachments: list[Attachment],
+        message_id: str | None = None,
+        record_user: bool = True,
     ) -> None:
         loop = asyncio.get_running_loop()
         outcome: TurnOutcome
@@ -1032,6 +1174,8 @@ class Bridge:
                     turn_id=turn_id,
                     text=text,
                     attachments=attachments,
+                    message_id=message_id,
+                    record_user=record_user,
                     emit=lambda event_type, payload: sink.emit(event_type, payload),
                 ),
             )

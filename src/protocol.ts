@@ -2,11 +2,15 @@
 // translates between these shapes and the v2 envelope. Both transports and every
 // view go through this module.
 
-export const APP_VERSION = "0.3.6";
+export const APP_VERSION = "0.3.7";
 
 export type RequestType =
   | "hello"
   | "chat.send"
+  | "chat.options"
+  | "chat.options.set"
+  | "chat.edit"
+  | "events.subscribe"
   | "media.upload"
   | "media.fetch"
   | "turn.interrupt"
@@ -33,7 +37,9 @@ export type EventType =
   | "file_edit"
   | "progress"
   | "approval"
-  | "turn.end";
+  | "turn.end"
+  | "options.updated"
+  | "message.edited";
 
 export interface RequestFrame {
   id: string;
@@ -132,6 +138,8 @@ export interface HelloResult {
   limits?: GatewayLimits | null;
   /** Additive request frames the bridge understands. SoraAgent advertises none. */
   features?: string[];
+  /** Capability strings negotiated with the server (2.3.0+). */
+  capabilities?: string[];
 }
 
 // --- history / calendar / memory -------------------------------------------
@@ -333,6 +341,42 @@ export interface TurnEndPayload {
 export interface ChatSendResult {
   session_id: string;
   turn_id: string;
+}
+
+export interface ChatModelOption {
+  id: string;
+  label: string;
+  context_window: number;
+  vision: boolean;
+  reasoning_efforts: string[];
+  default_reasoning_effort: string;
+}
+
+/** `chat.options` result: active provider/model/reasoning plus the model catalog. */
+export interface ChatOptionsResult {
+  provider: string;
+  provider_label: string;
+  model: string;
+  reasoning_effort: string | null;
+  effective_reasoning_effort: string | null;
+  default_reasoning_effort: string | null;
+  supported_efforts: string[];
+  models: ChatModelOption[];
+}
+
+/** `chat.edit` result: the turn started from the edited user message. */
+export interface ChatEditResult {
+  session_id: string;
+  turn_id: string;
+  message_id: string;
+}
+
+/** `chat.message.edited` event: drop messages after `message_id` and show `text`. */
+export interface MessageEditedEvent {
+  session_id: string;
+  message_id: string;
+  text: string;
+  ts: number;
 }
 
 /** An attachment as the server reports it: upload result and user-echo metadata. */

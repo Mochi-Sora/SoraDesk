@@ -15,6 +15,13 @@ export interface Actions {
   queueMessage(text: string): boolean;
   unqueue(id: string): void;
   interrupt(): Promise<void>;
+  /** Replace a stored user message with new text and start a new turn. */
+  editMessage(messageId: string, text: string): Promise<boolean>;
+  refreshChatOptions(): Promise<void>;
+  setChatOptions(changes: {
+    model?: string | null;
+    reasoning_effort?: string | null;
+  }): Promise<boolean>;
   refreshCalendar(): Promise<void>;
   refreshMemory(): Promise<void>;
   refreshSpecialists(): Promise<void>;

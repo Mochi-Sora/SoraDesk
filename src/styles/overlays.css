@@ -1,0 +1,264 @@
+/* --- toasts --------------------------------------------------------------------------- */
+
+.toasts {
+  position: fixed;
+  right: 16px;
+  /* Above the composer row so a notice never covers Stop / Queue. */
+  bottom: 112px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  z-index: 60;
+  max-width: 420px;
+  /* Purely informational: clicks pass through to the controls underneath. */
+  pointer-events: none;
+}
+
+.toast {
+  background: var(--bg-elev-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: 13px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4);
+}
+
+.toast.error {
+  border-color: rgba(247, 118, 142, 0.55);
+}
+
+.hidden {
+  display: none !important;
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.3;
+  }
+}
+
+@keyframes blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+/* Specialists (delegation agents) */
+.specialists-store {
+  margin-top: 8px;
+}
+
+.specialist-row {
+  cursor: default;
+  align-items: flex-start;
+}
+
+.specialist-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.specialist-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+
+/* --- sheets, popovers, and action sheets (protocol 2.3.0) ------------------- */
+
+.sheet-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+}
+
+.sheet-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(5, 8, 12, 0.55);
+}
+
+.sheet-panel {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: min(460px, calc(100vw - 32px));
+  max-height: min(78vh, 680px);
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
+  overflow: hidden;
+}
+
+.sheet-panel.popover {
+  position: fixed;
+  transform: none;
+  width: auto;
+  max-height: min(70vh, 640px);
+}
+
+.sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.sheet-head h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.sheet-body {
+  padding: 12px 14px 14px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sheet-section-title {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-dim);
+  margin-top: 4px;
+}
+
+.sheet-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.sheet-row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  text-align: left;
+  border: 1px solid var(--border);
+  background: var(--bg-elev-2);
+  color: var(--text);
+  border-radius: 10px;
+  padding: 11px 12px;
+  font: inherit;
+  cursor: pointer;
+}
+
+.sheet-row:hover {
+  border-color: var(--accent);
+}
+
+.sheet-row.danger {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.sheet-row-label {
+  font-weight: 600;
+}
+
+.sheet-row-hint {
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.model-provider {
+  margin: 0;
+}
+
+.model-list,
+.effort-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.model-row,
+.effort-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  border-radius: 10px;
+  padding: 10px 12px;
+  font: inherit;
+  cursor: pointer;
+}
+
+.model-row:hover,
+.effort-row:hover {
+  border-color: var(--accent);
+}
+
+.model-row.selected,
+.effort-row.selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.model-name,
+.effort-name {
+  font-weight: 600;
+}
+
+.model-meta,
+.effort-hint {
+  font-size: 11px;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+
+.effort-empty,
+.confirm-text {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text);
+  line-height: 1.5;
+}
+
+/* --- connection sheet (mobile topbar) --------------------------------------- */
+
+.connection-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.connection-status {
+  margin: 0;
+  font-weight: 650;
+  font-size: 14px;
+}
+
+.field-label {
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.sheet-panel .select {
+  width: 100%;
+  max-width: none;
+  min-height: 42px;
+  font-size: 16px;
+}

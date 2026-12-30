@@ -6,6 +6,7 @@ import type { ProfilesState } from "./connection/profiles";
 import type {
   AttachmentMeta,
   CalendarItem,
+  ChatOptionsResult,
   MemoryStats,
   SpecialistSummary,
 } from "./protocol";
@@ -63,6 +64,8 @@ export interface AppState {
   paired: boolean;
   pairing: PairingState | null;
   features: string[];
+  /** Live provider/model/reasoning options from `chat.options` (2.3.0+). */
+  chatOptions: ChatOptionsResult | null;
   chatBusy: boolean;
   /** A turn is running but no visible assistant output has arrived yet. */
   chatWaiting: boolean;
