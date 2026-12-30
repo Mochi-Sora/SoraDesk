@@ -31,7 +31,7 @@ import {
 } from "./protocol";
 import { createStore, type AppState } from "./store";
 import { closeAllSheets, openSheet } from "./ui/overlay";
-import { chatView } from "./views/chat";
+import { chatView } from "./views/chat/index";
 import { calendarView } from "./views/calendar";
 import { memoriesView } from "./views/memories";
 import { settingsView } from "./views/settings";
